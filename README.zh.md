@@ -1,6 +1,8 @@
-# agent-discipline
+# hardline
 
-一套极简的全局 AI 编程纪律方案：一份 **23 行纯英文 `AGENTS.md`**（全平台通用）+ 一个可选的零依赖 **Antigravity `Stop` 钩子**。不装重流程大礼包，不往每个项目塞模板文档，专治 AI 编程里最常见、最致命的几类翻车。
+一份 **23 行纯英文全局 `AGENTS.md`**（全平台通用）+ 一个可选的零依赖 **Antigravity `Stop` 钩子**。
+
+集多个社区实践与真实排障复盘之所长，把跨项目通用的工程底线压进轻量全局层，把重流程留给各仓库按需选用。
 
 [English](./README.md) | 简体中文
 
@@ -11,9 +13,9 @@
 打开 **Antigravity**、**Claude Code**、**Codex**、**Gemini CLI** 或 **Cursor**，直接粘贴下面这段话即可自动安全接入：
 
 ```text
-帮我把 https://github.com/ryananthonymartinez/agent-discipline 接入为我的全局 AI 编程纪律规则：
+帮我把 https://github.com/ryananthonymartinez/hardline 接入为我的全局 AI 编程纪律规则：
 
-1. 拉取 https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/AGENTS.md。
+1. 拉取 https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md。
 2. 自动识别我当前工具对应的全局规则路径：
    - Antigravity：~/.gemini/config/AGENTS.md
    - Codex：~/.codex/AGENTS.md
@@ -32,6 +34,16 @@
 ```text
 不要读文件也不要运行命令，只列出你全局规则里 Hard Rules 的 5 个加粗小标题。
 ```
+
+---
+
+## 设计思路
+
+全局规则会注入**每个仓库的每次会话**，写太少兜不住偷懒，写太多稀释注意力、还会和项目规范冲突。`hardline` 按三点做取舍：
+
+- **只挑跨项目共性**：只收几乎所有仓库都成立的硬纪律——先读代码附证据、走真实入口并报覆盖盲区、守既有约束、三振止损、大改动独立审查，配一个 20ms 零依赖结构钩子兜底。
+- **按风险自动分级**：问答和 typo 零仪式；只有重大改动和无人值守任务才触发计划、独立审查与里程碑提交。
+- **刻意留白给项目层**：强制全量 TDD/脑暴、仓库记忆库与文档脚手架、技术栈/分支规范、工具拦截弹窗，这些在单项目场景很有价值，但放进全局负担太重，留给各项目按需叠装。
 
 ---
 
@@ -70,28 +82,28 @@
 **Antigravity（推荐路径）**
 ```bash
 mkdir -p ~/.gemini/config
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
   -o ~/.gemini/config/AGENTS.md
 ```
 
 **Codex**
 ```bash
 mkdir -p ~/.codex
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
   -o ~/.codex/AGENTS.md
 ```
 
 **Claude Code**
 ```bash
 mkdir -p ~/.claude
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
   -o ~/.claude/CLAUDE.md
 ```
 
 **Gemini CLI**
 ```bash
 mkdir -p ~/.gemini
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
   -o ~/.gemini/GEMINI.md
 ```
 
@@ -102,7 +114,7 @@ curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-disciplin
 仅依赖系统自带的 Python 3，无需安装任何第三方库：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/hooks/discipline_stop.py \
+curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/hooks/discipline_stop.py \
   -o ~/.gemini/config/discipline_stop.py
 chmod +x ~/.gemini/config/discipline_stop.py
 ```
@@ -162,11 +174,20 @@ python3 -m unittest discover -s tests -v
 
 ---
 
-## 参考来源与已知局限
+## 参考来源与取舍
 
-本方案结合真实生产事故复盘，吸收了多个公开工程实践的精华（Ponytail、Karpathy 风格短规则、DocSpring Playbook、Superpowers 的验证/排障/审查核心条款、Anthropic 长任务指南、Aider/Codex 约定），同时刻意排除了过重的文档与流程框架（Memory Bank、全局强制 TDD、重型 Spec 脚手架）。
+| 来源 | 挑进全局层的精华 | 刻意留给项目层 / 未纳入的部分 |
+|---|---|---|
+| **真实生产踩坑复盘** | 只分析也先读源码附 `file:line`；真入口验证并报覆盖盲区、逐级比对中间产物；保既有硬约束；听感/画面标 `requires human verification` | 单业务专用的评测脚本与检查表 |
+| **[Ponytail](https://github.com/DietrichGebert/ponytail)** | 先读再写、优先复用现有代码、不堆未要求功能、结尾交代风险 | 斜杠模式切换与本地遥测面板；同时补齐调用方传播防“过简漏改” |
+| **[andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills)** | 修 bug 先复现、外科式改动不碰无关代码 | 仅靠原则性软提示易被合理化，补齐覆盖率、真入口与钩子兜底 |
+| **[DocSpring Agent Playbook](https://github.com/DocSpring/docspring-agent-playbook)** | 改动最小且完整（同步所有调用方与并列入口）、全仓搜引用、基线测试、独立审查 | 长篇团队规范全文与特定技术栈（如 Rails）约定 |
+| **[Superpowers](https://github.com/obra/superpowers)** | 改完重跑新鲜验证、单假设排障三振止损、审查意见先查代码再采纳 | 全流程 skill 状态机与每项任务必走脑暴/TDD 门禁（适合单项目按需启用） |
+| **[Anthropic 长任务指南](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)** | 全局规则保持极短；禁削弱测试；长任务写进度日志、里程碑审过再提交 | 跨会话初始化代理与仓库级状态脚手架 |
+| **[Aider](https://github.com/Aider-AI/aider) / [Codex](https://github.com/openai/codex) 等社区实践** | 禁吞异常 / `\|\| true` / `type: ignore` / `as any`；少写总结文档、删临时脚本 | 绑定单一客户端的命令与语言 lint 规则 |
+| **[Evaluating AGENTS.md](https://arxiv.org/abs/2602.11988) · [IFScale](https://arxiv.org/abs/2507.11538)** | 压至 23 行且 5 条红线置顶降注意力衰减；用 20ms 无 `git` 结构化 `Stop` 钩子兜底 | 工具拦截弹窗与正文正则检测（防误报、防卡死过夜任务） |
 
-**坦诚说明边界：**
+### 已知边界
 - `AGENTS.md` 属于软约束，在超长上下文中模型仍可能偶发走神，因此 Antigravity 用户建议配合可选 `Stop` 钩子兜底。
 - `hooks/discipline_stop.py` 依赖 Antigravity 的 `hooks.json` 与 `transcript_full.jsonl` 协议；Claude Code / Codex 用户直接使用 `AGENTS.md` 即可，如需钩子需按各自客户端格式适配。
 - 钩子只做结构化检查，与对话语言无关：它看的是工具调用，不看回复文字。「0 读文件出方案」和「主观听感断言」交给红线 1 与红线 5 约束；用正则抓这两类会误伤正常的拒绝和日常用语。

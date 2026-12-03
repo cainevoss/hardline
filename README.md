@@ -1,6 +1,8 @@
-# agent-discipline
+# hardline
 
-A concise global `AGENTS.md` (23 lines) plus an optional, zero-dependency `Stop` hook for Antigravity that stops the most costly AI coding-agent failure modes—without heavyweight workflows, plugin packs, or per-project boilerplate.
+A 23-line global `AGENTS.md` plus an optional, zero-dependency `Stop` hook for Antigravity.
+
+Distills proven habits from community playbooks and real debugging postmortems into a thin cross-project baseline—keeping universal guardrails global and leaving heavier workflows to individual repos.
 
 English | [简体中文](./README.zh.md)
 
@@ -11,9 +13,9 @@ English | [简体中文](./README.zh.md)
 Open **Antigravity**, **Claude Code**, **Codex**, **Gemini CLI**, or **Cursor** and paste this message:
 
 ```text
-Install https://github.com/ryananthonymartinez/agent-discipline as my global coding discipline rules.
+Install https://github.com/ryananthonymartinez/hardline as my global coding discipline rules.
 
-1. Fetch https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/AGENTS.md.
+1. Fetch https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md.
 2. Detect which global rule path my current coding agent uses:
    - Antigravity: ~/.gemini/config/AGENTS.md
    - Codex: ~/.codex/AGENTS.md
@@ -35,9 +37,19 @@ Do not read files or run commands. List only the 5 bold titles under Hard Rules 
 
 ---
 
+## Design Rationale
+
+Global rules load into **every session across every repo**. Too thin, and agents take shortcuts; too heavy, and they tax attention and clash with repo conventions. `hardline` follows three trade-offs:
+
+- **Universal guardrails only:** keep only habits that hold across almost any codebase—read code with evidence before proposing, verify through the real entry with explicit coverage/blind spots, preserve constraints, 3-strike stop-loss, fresh-context review for big edits, plus a 20ms structural hook.
+- **Risk-scaled ceremony:** zero overhead for Q&A and trivial edits; planning, independent review, and milestone commits activate only for major changes and unattended runs.
+- **Leave project workflows to projects:** mandatory TDD/brainstorming gates, repo memory banks/doc scaffolds, stack/branch conventions, and blocking hooks are valuable per repo, so we keep them out of the global floor to let them compose cleanly on top.
+
+---
+
 ## The Problems It Stops
 
-| Real-World Failure Mode | How `agent-discipline` Addresses It |
+| Real-World Failure Mode | How `hardline` Addresses It |
 |---|---|
 | **Shoot-from-the-hip proposals** — agent suggests a refactor or diagnosis before reading the code, then overturns half its own plan when challenged | **Hard Rule 1**: Read source, callers, project docs (`AGENTS.md`, `CLAUDE.md`, `README`, `docs/`), and existing constraints before proposing or editing; cite `file:line` evidence; mark unchecked items `not verified`. Applies to analysis-only tasks too. |
 | **Partial sampling & coarse-metric self-deception** — agent checks 25% of outputs or trusts a crude threshold script returning `0` and declares everything clean | **Hard Rule 2**: Report exact coverage (what was checked **and what was not checked**) plus script thresholds/blind spots. Spot checks never pass as full verification. Quality defects require stage-by-stage intermediate artifact comparison. |
@@ -70,28 +82,28 @@ Do not read files or run commands. List only the 5 bold titles under Hard Rules 
 **Antigravity**
 ```bash
 mkdir -p ~/.gemini/config
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
   -o ~/.gemini/config/AGENTS.md
 ```
 
 **Codex**
 ```bash
 mkdir -p ~/.codex
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
   -o ~/.codex/AGENTS.md
 ```
 
 **Claude Code**
 ```bash
 mkdir -p ~/.claude
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
   -o ~/.claude/CLAUDE.md
 ```
 
 **Gemini CLI**
 ```bash
 mkdir -p ~/.gemini
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
   -o ~/.gemini/GEMINI.md
 ```
 
@@ -102,7 +114,7 @@ curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-disciplin
 Requires Python 3 (standard library only, zero external packages):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/agent-discipline/main/hooks/discipline_stop.py \
+curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/hooks/discipline_stop.py \
   -o ~/.gemini/config/discipline_stop.py
 chmod +x ~/.gemini/config/discipline_stop.py
 ```
@@ -162,11 +174,20 @@ python3 -m unittest discover -s tests -v
 
 ---
 
-## Credits & Honest Limitations
+## Credits & Trade-offs
 
-Synthesizes practical ideas from real production failures along with public engineering playbooks and short rulesets (Ponytail, Karpathy-inspired short rules, DocSpring's agent playbook, Superpowers' verification/debugging/code-review modules, Anthropic's long-running agent harness guidance, and Aider/Codex conventions)—while intentionally leaving out heavyweight multi-document frameworks (memory banks, mandatory global TDD, spec-driven scaffolds).
+| Source | Kept in the Global Layer | Intentionally Left Out (Project / Tool Layer) |
+|---|---|---|
+| **Production postmortems** | Read code with `file:line` even for analysis-only tasks; real-entry verification with coverage/blind spots & stage-by-stage diffing; preserve locked constraints; mark audio/visual/UX `requires human verification` | Domain-specific evaluation scripts and checklists |
+| **[Ponytail](https://github.com/DietrichGebert/ponytail)** | Read before writing, reuse existing code, no unrequested features, report remaining risks | Slash-command modes and local telemetry band; paired with caller propagation so minimalism doesn't miss parallel paths |
+| **[andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills)** | Reproduce bugs first; surgical edits without touching unrelated code | Prose-only guidelines alone are easy to rationalize around—reinforced with coverage, real-entry, and hook checks |
+| **[DocSpring Agent Playbook](https://github.com/DocSpring/docspring-agent-playbook)** | Minimal yet complete changes (propagate callers & parallel entries), repo-wide ref search, baseline tests, independent review | Multi-page team playbook and stack-specific (e.g., Rails) conventions |
+| **[Superpowers](https://github.com/obra/superpowers)** | Fresh verification after final edit, 1-hypothesis debugging with 3-strike stop-loss, verify review comments against code | Skill state machine and mandatory brainstorm/TDD gates on every task (best opted into per repo) |
+| **[Anthropic Harness Guide](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)** | Keep global rules short; never weaken tests; session progress log and reviewed milestone commits for unattended runs | Multi-session initializer agents and repo-level harness scaffolding |
+| **[Aider](https://github.com/Aider-AI/aider) / [Codex](https://github.com/openai/codex) conventions** | Ban error swallowing / `\|\| true` / `type: ignore` / `as any`; no summary doc bloat; delete temp scripts | Client-specific commands and language linter rules |
+| **[Evaluating AGENTS.md](https://arxiv.org/abs/2602.11988) · [IFScale](https://arxiv.org/abs/2507.11538)** | 23-line footprint with 5 Hard Rules first to curb attention decay; 20ms git-free structural `Stop` hook | Blocking pre-tool hooks, interactive prompts, and prose regex checks (avoid false positives & unattended stalls) |
 
-**Known boundaries:**
+### Known Limitations
 - `AGENTS.md` is a soft constraint; in very long contexts models can still drift, which is why the optional `Stop` hook provides a deterministic backstop for Antigravity.
 - `hooks/discipline_stop.py` targets Antigravity's `hooks.json` and `transcript_full.jsonl` format; Claude Code / Codex users should use `AGENTS.md` alone or adapt the hook schema to their client.
 - The hook is purely structural and language-agnostic: it reads tool calls, not prose. Zero-read proposals and subjective quality claims are left to Hard Rules 1 and 5; regex checks for them misfired on honest refusals and everyday phrases.

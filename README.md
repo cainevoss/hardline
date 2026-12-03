@@ -13,9 +13,9 @@ English | [简体中文](./README.zh.md)
 Open **Antigravity**, **Claude Code**, **Codex**, **Gemini CLI**, or **Cursor** and paste this message:
 
 ```text
-Install https://github.com/ryananthonymartinez/hardline as my global coding discipline rules.
+Install https://github.com/cainevoss/hardline as my global coding discipline rules.
 
-1. Fetch https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md.
+1. Fetch https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md.
 2. Detect which global rule path my current coding agent uses:
    - Antigravity: ~/.gemini/config/AGENTS.md
    - Codex: ~/.codex/AGENTS.md
@@ -82,28 +82,28 @@ Global rules load into **every session across every repo**. Too thin, and agents
 **Antigravity**
 ```bash
 mkdir -p ~/.gemini/config
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
   -o ~/.gemini/config/AGENTS.md
 ```
 
 **Codex**
 ```bash
 mkdir -p ~/.codex
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
   -o ~/.codex/AGENTS.md
 ```
 
 **Claude Code**
 ```bash
 mkdir -p ~/.claude
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
   -o ~/.claude/CLAUDE.md
 ```
 
 **Gemini CLI**
 ```bash
 mkdir -p ~/.gemini
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
   -o ~/.gemini/GEMINI.md
 ```
 
@@ -114,7 +114,7 @@ curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/A
 Requires Python 3 (standard library only, zero external packages):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/hooks/discipline_stop.py \
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/hooks/discipline_stop.py \
   -o ~/.gemini/config/discipline_stop.py
 chmod +x ~/.gemini/config/discipline_stop.py
 ```

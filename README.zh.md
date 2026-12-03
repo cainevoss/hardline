@@ -13,9 +13,9 @@
 打开 **Antigravity**、**Claude Code**、**Codex**、**Gemini CLI** 或 **Cursor**，直接粘贴下面这段话即可自动安全接入：
 
 ```text
-帮我把 https://github.com/ryananthonymartinez/hardline 接入为我的全局 AI 编程纪律规则：
+帮我把 https://github.com/cainevoss/hardline 接入为我的全局 AI 编程纪律规则：
 
-1. 拉取 https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md。
+1. 拉取 https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md。
 2. 自动识别我当前工具对应的全局规则路径：
    - Antigravity：~/.gemini/config/AGENTS.md
    - Codex：~/.codex/AGENTS.md
@@ -82,28 +82,28 @@
 **Antigravity（推荐路径）**
 ```bash
 mkdir -p ~/.gemini/config
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
   -o ~/.gemini/config/AGENTS.md
 ```
 
 **Codex**
 ```bash
 mkdir -p ~/.codex
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
   -o ~/.codex/AGENTS.md
 ```
 
 **Claude Code**
 ```bash
 mkdir -p ~/.claude
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
   -o ~/.claude/CLAUDE.md
 ```
 
 **Gemini CLI**
 ```bash
 mkdir -p ~/.gemini
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/AGENTS.md \
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
   -o ~/.gemini/GEMINI.md
 ```
 
@@ -114,7 +114,7 @@ curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/A
 仅依赖系统自带的 Python 3，无需安装任何第三方库：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ryananthonymartinez/hardline/main/hooks/discipline_stop.py \
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/hooks/discipline_stop.py \
   -o ~/.gemini/config/discipline_stop.py
 chmod +x ~/.gemini/config/discipline_stop.py
 ```

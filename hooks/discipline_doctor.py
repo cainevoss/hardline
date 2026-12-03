@@ -5,11 +5,11 @@
   python3 discipline_doctor.py --fix    also create the T3 Code links that are missing
 
 Registered as a SessionStart hook (--hook) it stays silent while everything is in place.
-When the Stop hook's script has gone missing, or a T3 Code profile is not linked to your
-hooks, it shows the user, not the model, a one-line warning. It can only speak in sessions
-that load your hooks: a session inside an unlinked T3 Code profile has none and stays
-silent, so run the report yourself after changing your T3 Code setup. Nothing is ever
-changed unless you pass --fix.
+When the Stop hook's script has gone missing, a T3 Code profile is not linked to your
+hooks, or a rule file is larger than Antigravity reads, it shows the user, not the model,
+a one-line warning. It can only speak in sessions that load your hooks: a session inside
+an unlinked T3 Code profile has none and stays silent, so run the report yourself after
+changing your T3 Code setup. Nothing is ever changed unless you pass --fix.
 """
 import glob, json, os, shlex, sys, time
 
@@ -17,7 +17,12 @@ CONFIG_DIR = os.path.expanduser("~/.gemini/config")
 OFF_FILE = os.path.join(CONFIG_DIR, "DISCIPLINE_HOOK_OFF")
 STOP_HOOK = "discipline_stop.py"
 NUDGE_TAG = "[DISCIPLINE_CHECK]"
+# What the Stop hook can say, and a phrase of each message, for the breakdown in the report
+NUDGE_KINDS = (("verification", "No verification command"), ("review", "major threshold"),
+               ("second-hand", "not opened yourself"), ("self-challenge", "challenge it once"))
 REPORT_DAYS = 14
+RULE_FILES = ("AGENTS.md", "GEMINI.md")
+RULE_FILE_LIMIT = 24000  # bytes of one rule file that Antigravity loads; the rest is cut off
 # T3 Code gives Antigravity a private profile per provider instance and does not share hooks with it.
 T3_PROFILES = os.path.expanduser("~/.t3/userdata/providers/antigravity/*/config")
 TRANSCRIPTS = {
@@ -131,12 +136,45 @@ def fix_t3():
     return made, failed
 
 
+def oversized_rules(workspaces):
+    """Rule files Antigravity will cut off: the global ones and each workspace's, up to its repository root."""
+    dirs = [os.path.dirname(CONFIG_DIR), CONFIG_DIR]
+    for ws in workspaces:
+        if not isinstance(ws, str) or not ws:
+            continue
+        chain, d = [], os.path.realpath(ws)
+        while len(chain) < 12:
+            chain.append(d)
+            if os.path.exists(os.path.join(d, ".git")) or os.path.dirname(d) == d:
+                break
+            d = os.path.dirname(d)
+        if not os.path.exists(os.path.join(chain[-1], ".git")):
+            chain = chain[:1]  # not inside a repository: only the directory itself is read
+        dirs += chain
+    found, seen = [], set()
+    for d in dirs:
+        for name in RULE_FILES:
+            path = os.path.join(d, name)
+            try:
+                real, size = os.path.realpath(path), os.path.getsize(path)
+            except OSError:
+                continue
+            if size > RULE_FILE_LIMIT and real not in seen:
+                seen.add(real)
+                found.append((path, size))
+    return found
+
+
+def truncation_notice(path, size):
+    return f"{path} is {size:,} bytes, but Antigravity reads only the first {RULE_FILE_LIMIT:,} of a rule file; the rest never reaches the model"
+
+
 def profile_name(config_dir):
     return os.path.basename(os.path.dirname(config_dir))[:8]
 
 
-def warnings():
-    """What a session is told at start: only losses that happen by accident and that one command fixes.
+def warnings(workspaces=()):
+    """What a session is told at start: losses that happen silently, never your own deliberate choices.
 
     Switching the hook off or keeping your own files in a profile is your choice; the report covers those.
     """
@@ -152,6 +190,7 @@ def warnings():
         out.append("T3 Code profile%s not linked to your hooks; run: python3 %s --fix" % (
             "s " + ", ".join(unlinked) + " are" if len(unlinked) > 1 else " " + unlinked[0] + " is",
             shlex.quote(os.path.join(CONFIG_DIR, "discipline_doctor.py"))))
+    out += [truncation_notice(path, size) for path, size in oversized_rules(workspaces)]
     return out
 
 
@@ -194,9 +233,10 @@ def nudge_report():
     """Per product: sessions touched in the window, their user turns, and the nudges recorded in them."""
     cut, rows = time.time() - REPORT_DAYS * 86400, []
     for label, root in TRANSCRIPTS.items():
-        sessions = turns = nudges = verify = review = 0
+        sessions = turns = nudges = 0
+        kinds = [0] * len(NUDGE_KINDS)
         for path in glob.glob(os.path.join(os.path.expanduser(root), "*", ".system_generated", "logs", "transcript_full.jsonl")):
-            t = n = v = r = 0
+            t, n, k = 0, 0, [0] * len(NUDGE_KINDS)
             try:
                 if os.path.getmtime(path) < cut:
                     continue
@@ -206,12 +246,12 @@ def nudge_report():
                         if '"type":"USER_INPUT"' in head:
                             t += 1
                         elif '"type":"SYSTEM_MESSAGE"' in head and NUDGE_TAG in line:
-                            n, v, r = n + 1, v + ("No verification command" in line), r + ("major threshold" in line)
+                            n, k = n + 1, [count + (marker in line) for count, (_, marker) in zip(k, NUDGE_KINDS)]
             except OSError:
                 continue
             if t:  # sessions without a user turn are subagents, where the hook stays out
-                sessions, turns, nudges, verify, review = sessions + 1, turns + t, nudges + n, verify + v, review + r
-        rows.append((label, sessions, turns, nudges, verify, review))
+                sessions, turns, nudges, kinds = sessions + 1, turns + t, nudges + n, [a + b for a, b in zip(kinds, k)]
+        rows.append((label, sessions, turns, nudges, kinds))
     return rows
 
 
@@ -228,7 +268,8 @@ def hook_main():
             d = {}  # the check does not depend on the payload
         d = d if isinstance(d, dict) else {}
         subagent = d.get("conversationId") and d.get("rootConversationId") and d["conversationId"] != d["rootConversationId"]
-        found = [] if subagent else warnings()
+        workspaces = [d.get("cwd")] + (d["workspacePaths"] if isinstance(d.get("workspacePaths"), list) else [])
+        found = [] if subagent else warnings(workspaces)
         if found:
             result = {"injectSteps": [{"errorMessage": {"userMessage": "hardline: " + "; ".join(found) + "."}}]}
     except Exception as e:  # a broken check must never hold up a session
@@ -246,7 +287,8 @@ def main(argv):
         return 0 if set(argv) <= {"-h", "--help"} else 2
     made, failed = fix_t3() if "--fix" in argv else ([], [])
     install = install_problems()
-    problems = install + [f"could not link {f}" for f in failed]
+    cut_off = [truncation_notice(path, size) for path, size in oversized_rules([os.getcwd()])]
+    problems = install + [f"could not link {f}" for f in failed] + cut_off
     print(f"hardline doctor - install: {CONFIG_DIR}")
     for p in problems:
         print(f"  [!!] {p}")
@@ -270,8 +312,9 @@ def main(argv):
         if all(state == "ok" for _, state in mine):
             print(f"  [ok] {profile_name(d)}: shares {', '.join(name for name, _ in mine)}")
     print(f"Nudges recorded in sessions active in the last {REPORT_DAYS} days:")
-    for label, sessions, turns, nudges, verify, review in nudge_report():
-        print(f"  {label:16s} sessions {sessions:4d}  turns {turns:5d}  nudges {nudges:4d}  (verification {verify}, review {review})")
+    for label, sessions, turns, nudges, kinds in nudge_report():
+        found = ", ".join(f"{name} {count}" for (name, _), count in zip(NUDGE_KINDS, kinds))
+        print(f"  {label:16s} sessions {sessions:4d}  turns {turns:5d}  nudges {nudges:4d}  ({found})")
     return 1 if problems else 0
 
 

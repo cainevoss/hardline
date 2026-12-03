@@ -64,7 +64,7 @@ class DoctorTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def profile(self, name="ac0a3dfd6dddb209"):
+    def profile(self, name="0123abcd4567ef89"):
         d = os.path.join(self.t3, name, "config")
         write(os.path.join(d, "config.json"), '{"plugins": {}}')
         return d
@@ -133,7 +133,7 @@ class DoctorTest(unittest.TestCase):
         dd.fix_t3()
         self.assertEqual(self.session_start(), {})
         code, text = self.report()
-        self.assertIn("[--] ac0a3dfd: has its own hooks.json, left alone", text)
+        self.assertIn("[--] 0123abcd: has its own hooks.json, left alone", text)
         self.assertEqual(code, 0)
 
         for hooks in (dict(REGISTERED, **{"discipline-stop": dict(REGISTERED["discipline-stop"], enabled=False)}),
@@ -184,10 +184,10 @@ class DoctorTest(unittest.TestCase):
         d = self.profile()
         fix = "python3 " + os.path.join(self.config, "discipline_doctor.py") + " --fix"
         self.assertEqual(self.shown_to_user(self.session_start()),
-                         f"hardline: T3 Code profile ac0a3dfd is not linked to your hooks; run: {fix}.")
+                         f"hardline: T3 Code profile 0123abcd is not linked to your hooks; run: {fix}.")
         code, text = self.report()
         self.assertEqual(code, 1)
-        self.assertIn("[!!] ac0a3dfd: hooks.json is missing (run with --fix)", text)
+        self.assertIn("[!!] 0123abcd: hooks.json is missing (run with --fix)", text)
         self.assertEqual(sorted(os.listdir(d)), ["config.json"], "a report must not change anything")
 
         code, text = self.report("--fix")
@@ -200,12 +200,12 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual(dd.fix_t3(), ([], []), "a second run has nothing left to do")
 
     def test_every_profile_is_checked(self):
-        self.profile("4da276f5f11d050f")
+        self.profile("00aa11bb22cc33dd")
         dd.fix_t3()
-        self.profile("ac0a3dfd6dddb209")  # provider instances added later
-        self.assertIn("T3 Code profile ac0a3dfd is not linked", self.shown_to_user(self.session_start()))
+        self.profile("0123abcd4567ef89")  # provider instances added later
+        self.assertIn("T3 Code profile 0123abcd is not linked", self.shown_to_user(self.session_start()))
         self.profile("ffff0000aaaa1111")
-        self.assertIn("T3 Code profiles ac0a3dfd, ffff0000 are not linked", self.shown_to_user(self.session_start()))
+        self.assertIn("T3 Code profiles 0123abcd, ffff0000 are not linked", self.shown_to_user(self.session_start()))
 
     def test_fix_repairs_a_dangling_link_but_leaves_your_files_alone(self):
         d = self.profile()
@@ -218,8 +218,8 @@ class DoctorTest(unittest.TestCase):
         self.assertTrue(os.path.samefile(os.path.join(d, "discipline_stop.py"), os.path.join(self.config, "discipline_stop.py")))
         self.assertEqual(os.readlink(os.path.join(d, "discipline_doctor.py")), mine)
         self.assertEqual(read(os.path.join(d, "hooks.json")), '{"mine": {}}')
-        self.assertIn("[--] ac0a3dfd: has its own hooks.json, left alone", text)
-        self.assertIn("[--] ac0a3dfd: has its own discipline_doctor.py, left alone", text)
+        self.assertIn("[--] 0123abcd: has its own hooks.json, left alone", text)
+        self.assertIn("[--] 0123abcd: has its own discipline_doctor.py, left alone", text)
         self.assertEqual(code, 0)
         self.assertEqual(self.session_start(), {})
 
@@ -255,6 +255,49 @@ class DoctorTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(os.path.join(d, "off.py")))
         self.assertEqual(self.session_start(), {})
 
+    # ---- rule files larger than Antigravity reads ----
+
+    def project(self, *parts, git=True):
+        root = os.path.join(self.home, "work", *parts)
+        os.makedirs(os.path.join(root, "src"))
+        if git:
+            os.makedirs(os.path.join(root, ".git"))
+        return root
+
+    def test_rule_file_over_the_limit_is_reported_from_any_directory_of_its_repository(self):
+        root = self.project("big")
+        write(os.path.join(root, "AGENTS.md"), "x" * 30000)
+        write(os.path.join(os.path.dirname(root), "GEMINI.md"), "x" * 99000)  # above the repository root: not read
+        payload = json.dumps({"conversationId": "c", "rootConversationId": "c", "cwd": os.path.join(root, "src"), "workspacePaths": []})
+        self.assertEqual(self.shown_to_user(self.session_start(payload)),
+                         f"hardline: {os.path.join(root, 'AGENTS.md')} is 30,000 bytes, but Antigravity reads only the first "
+                         "24,000 of a rule file; the rest never reaches the model.")
+        by_workspace = json.dumps({"cwd": self.home, "workspacePaths": [root]})
+        self.assertIn("AGENTS.md is 30,000 bytes", self.shown_to_user(self.session_start(by_workspace)))
+        self.assertEqual(self.session_start(json.dumps({"conversationId": "sub", "rootConversationId": "root", "cwd": root})), {})
+        write(os.path.join(root, "AGENTS.md"), "x" * (dd.RULE_FILE_LIMIT + 100))  # just over: the message still tells the two apart
+        self.assertIn("AGENTS.md is 24,100 bytes, but Antigravity reads only the first 24,000 of", self.shown_to_user(self.session_start(payload)))
+        write(os.path.join(root, "AGENTS.md"), "x" * dd.RULE_FILE_LIMIT)  # exactly at the limit is whole
+        self.assertEqual(self.session_start(payload), {})
+
+    def test_outside_a_repository_only_the_directory_itself_counts(self):
+        root = self.project("plain", git=False)
+        write(os.path.join(root, "GEMINI.md"), "x" * 30000)
+        inside = json.dumps({"cwd": os.path.join(root, "src")})
+        self.assertEqual(self.session_start(inside), {})
+        self.assertIn("GEMINI.md is 30,000 bytes", self.shown_to_user(self.session_start(json.dumps({"cwd": root}))))
+
+    def test_oversized_global_rules_are_reported_once_and_by_the_report(self):
+        write(os.path.join(self.config, "AGENTS.md"), "x" * 31000)
+        os.symlink(os.path.join(self.config, "AGENTS.md"), os.path.join(self.home, ".gemini", "AGENTS.md"))
+        shown = self.shown_to_user(self.session_start())
+        self.assertEqual(shown.count("is 31,000 bytes"), 1)
+        with mock.patch("os.getcwd", return_value=self.home):
+            code, text = self.report()
+        self.assertEqual(code, 1)
+        self.assertEqual(text.count("[!!]"), 1)
+        self.assertIn("AGENTS.md is 31,000 bytes", text)
+
     # ---- report ----
 
     def test_self_test_runs_the_registered_command(self):
@@ -288,6 +331,23 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("[--] Stop hook through its registered command: skipped", text)
         self.assertEqual(code, 0)
 
+    def stop_hook_nudge(self):
+        """What the real Stop hook says when all four of its findings apply, so the breakdown is tested on its wording."""
+        spec = importlib.util.spec_from_file_location("discipline_stop", os.path.join(HOOKS_DIR, "discipline_stop.py"))
+        ds = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ds)
+        ds.OFF_FILE = os.path.join(self.home, "no-kill-switch")
+        ws = os.path.join(self.home, "ws")
+        def calls(*named):
+            return {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": n, "args": a} for n, a in named]}
+        edits = [("edit_file", {"Path": os.path.join(ws, f"{n}.py"), "Target": "old\n" * 8, "Replacement": "new\n" * 8}) for n in "abcd"]
+        steps = [{"type": "USER_INPUT", "content": "refactor"},
+                 calls(("invoke_subagent", {"TypeName": "research", "Role": "Scout", "Prompt": "look around"})),
+                 calls(*edits), {"type": "PLANNER_RESPONSE", "content": "Done, see `zeta.py:3`."}]
+        path = os.path.join(self.home, "stop-transcript.jsonl")
+        write(path, "".join(json.dumps(step) + "\n" for step in steps))
+        return ds.evaluate({"terminationReason": "NO_TOOL_CALL", "transcriptPath": path, "cwd": ws})["reason"]
+
     def test_nudge_report_counts_what_transcripts_recorded(self):
         def transcript(session, steps, age_days=0):
             path = os.path.join(self.home, ".gemini", "antigravity-cli", "brain", session, ".system_generated", "logs", "transcript_full.jsonl")
@@ -297,13 +357,17 @@ class DoctorTest(unittest.TestCase):
         both = dict(nudge, content=nudge["content"] + " (2) Non-test code changes reached the major threshold")
         user = {"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "x"}
         quoted = {"source": "MODEL", "type": "PLANNER_RESPONSE", "content": 'the hook prints [DISCIPLINE_CHECK]; a step has "type":"USER_INPUT"'}
-        transcript("root", [user, quoted, nudge, user, both])
+        everything = dict(nudge, content="Stop hook blocked termination: " + self.stop_hook_nudge())
+        for number in "1234":
+            self.assertIn(f"({number}) ", everything["content"])
+        transcript("root", [user, quoted, nudge, user, both, everything])
         transcript("subagent", [dict(nudge, content="[Message] from parent"), quoted])
         transcript("long-ago", [user, nudge], age_days=dd.REPORT_DAYS + 1)
         rows = {label: rest for label, *rest in dd.nudge_report()}
-        self.assertEqual(rows["Antigravity CLI"], [1, 2, 2, 2, 1])  # sessions, turns, nudges, verification, review
-        self.assertEqual(rows["T3 Code"], [0, 0, 0, 0, 0])
-        self.assertIn("sessions    1  turns     2  nudges    2  (verification 2, review 1)", self.report()[1])
+        # sessions, turns, nudges, then one count per kind: verification, review, second-hand, self-challenge
+        self.assertEqual(rows["Antigravity CLI"], [1, 2, 3, [3, 2, 1, 1]])
+        self.assertEqual(rows["T3 Code"], [0, 0, 0, [0, 0, 0, 0]])
+        self.assertIn("sessions    1  turns     2  nudges    3  (verification 3, review 2, second-hand 1, self-challenge 1)", self.report()[1])
 
     def test_help_and_unknown_flags_print_usage_instead_of_running(self):
         self.profile()
@@ -312,7 +376,7 @@ class DoctorTest(unittest.TestCase):
             self.assertEqual(code, expected, argv)
             self.assertIn("python3 discipline_doctor.py --fix", text)
             self.assertNotIn("T3 Code profiles:", text)
-        self.assertEqual(sorted(os.listdir(os.path.join(self.t3, "ac0a3dfd6dddb209", "config"))), ["config.json"])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.t3, "0123abcd4567ef89", "config"))), ["config.json"])
 
 
 if __name__ == "__main__":

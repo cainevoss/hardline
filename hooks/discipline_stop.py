@@ -5,9 +5,15 @@ Runs when a main-agent turn goes idle (~20ms). Never blocks tools, never prompts
 interactively, and nudges at most once per turn (checked directly in
 transcript_full.jsonl). Create ~/.gemini/config/DISCIPLINE_HOOK_OFF to disable.
 
-Everything is measured from the current turn's own tool calls in the transcript,
-so it needs no git and never reads project files. Change size is therefore edit
-volume: per file, the last whole-file write plus the lines changed by later edits.
+Everything is measured from the transcript (tool calls, their arguments and output,
+and what the agent wrote), so it needs no git and never reads project files. Change
+size is therefore edit volume: per file, the last whole-file write plus the lines
+changed by later edits.
+
+Three checks: nothing run after the last code edit; a major change with no reviewer;
+and a plan or report citing line-level evidence in files that only a subagent read.
+Major work (a major change, or a written plan or report that cites as many files as
+one) also gets one self-challenge: the "what could this break?" a user would otherwise ask.
 """
 import json, os, re, sys
 
@@ -24,6 +30,14 @@ CODE_TXT_RE = re.compile(
 )
 TEST_PATH_RE = re.compile(r"(^|/)tests?/|(\.|_)test\.|(^|/)test_[^/]+\.py$|\.lock$|[.-]lock\.json$", re.I)
 REVIEWER_RE = re.compile(r"(?<![A-Za-z])review", re.I)  # "reviewer", not "preview"
+# A code or config file cited with a line number: src/x.py:34, x.py#L10, also inside markdown links.
+# A match can only start where a path starts, which keeps one very long line linear to scan.
+CITE_RE = re.compile(
+    r"(?<![\w.%/-])/*(?:[\w.%-]+/+)*([\w.-]+\.(?:py|ts|tsx|js|jsx|mjs|cjs|go|rs|java|kt|swift|c|cc|cpp|h|hpp|rb|php|cs|sh|sql"
+    r"|vue|svelte|yaml|yml|toml|json))(?::\d|#L\d)"
+)
+UNVERIFIED_MARK = "not verified"  # the label AGENTS.md prescribes for anything unchecked, in any letter case
+HANDBACK_RE = re.compile(r"\s*(?:<USER_REQUEST>\s*)?Delegated task node:")  # how T3 Code opens a delegate's result
 # Argument names of edit_file/write_file, then of the older replace_file_content/write_to_file family
 OLD_KEYS, NEW_KEYS = ("Target", "TargetContent"), ("Replacement", "ReplacementContent")
 CHUNK_KEYS, WRITE_KEYS = ("Edits", "ReplacementChunks"), ("Content", "CodeContent")
@@ -97,6 +111,14 @@ def edit_size(args):
     return False, changed_lines(str(first(args, OLD_KEYS)), str(first(args, NEW_KEYS)))
 
 
+def written_text(args):
+    """The text an edit call put into a file."""
+    chunks = first(args, CHUNK_KEYS, None)
+    if isinstance(chunks, list):
+        return "\n".join(str(first(e, NEW_KEYS)) for e in chunks if isinstance(e, dict))
+    return str(first(args, WRITE_KEYS + NEW_KEYS))
+
+
 def parse_current_turn(transcript_path, artifact_dir, cwd, workspaces):
     if not isinstance(transcript_path, str) or not transcript_path or not os.path.exists(transcript_path):
         return None
@@ -119,48 +141,100 @@ def parse_current_turn(transcript_path, artifact_dir, cwd, workspaces):
     for i, s in enumerate(steps):
         if s.get("type") == "USER_INPUT":
             last_user = i
-    turn = steps[last_user + 1 :] if last_user >= 0 else steps
 
     art_real = os.path.realpath(artifact_dir) if artifact_dir else ""
     cwd_real = os.path.realpath(cwd) if cwd else ""
     roots = [os.path.realpath(w) for w in [cwd] + list(workspaces or []) if w]
-    # seq numbers every tool call in order, so ordering holds inside one step too
+    # The current turn: seq numbers every tool call in order, so ordering holds inside one step too
     seq, edits, cmds, reviewers, already_nudged = 0, [], [], [], False
-    for s in turn:
-        if s.get("type") == "SYSTEM_MESSAGE" and NUDGE_TAG in str(s.get("content", "")):
-            already_nudged = True
-            continue
-        if s.get("type") != "PLANNER_RESPONSE":
-            continue
-        for tc in s.get("tool_calls") or []:
-            if not isinstance(tc, dict):
-                continue
-            seq += 1
-            name = tc.get("name", "")
-            args = tc.get("args") or tc.get("arguments") or {}
-            if not isinstance(args, dict):
-                args = {}
-            if name == "run_command":
-                cmds.append(seq)
-            elif name == "invoke_subagent":
-                if REVIEWER_RE.search("%s %s" % (args.get("TypeName", ""), args.get("Role", ""))):
-                    reviewers.append(seq)
-            elif isinstance(name, str) and name.endswith("delegate_task"):  # T3 Code: mcp_t3-code_delegate_task
-                if REVIEWER_RE.search(str(args.get("role", ""))):
-                    reviewers.append(seq)
-            elif name in EDIT_TOOLS:
-                p = extract_path(args)
-                if not p or is_doc(p):
-                    continue
-                pr = os.path.realpath(p if os.path.isabs(p) else os.path.join(cwd_real, p))
-                if under(pr, art_real):
-                    continue
-                # scratch files in the system temp dir are helpers, unless the workspace itself lives there
-                if any(under(pr, t) for t in TMP_ROOTS) and not any(under(pr, r) for r in roots):
-                    continue
-                whole, lines = edit_size(args)
-                edits.append(dict(seq=seq, path=pr, lines=lines, whole=whole, test=is_test(pr, cwd_real)))
-    return dict(edits=edits, cmds=cmds, reviewers=reviewers, already_nudged=already_nudged)
+    delegated, written, reply = False, [], ""
+    # The whole session: what the main agent has seen of each file with its own tools
+    opened, commands, outputs, user_text, pending = set(), [], [], [], []
+    for i, s in enumerate(steps):
+        kind, in_turn = s.get("type"), i > last_user
+        if kind == "USER_INPUT":
+            text = str(s.get("content", ""))
+            handed_back = bool(HANDBACK_RE.match(text))  # a T3 Code delegate reporting back, not the user
+            if i == last_user:
+                delegated = handed_back
+            if not handed_back:
+                user_text.append(text)
+        elif kind == "SYSTEM_MESSAGE":
+            if in_turn and NUDGE_TAG in str(s.get("content", "")):
+                already_nudged = True
+        elif kind == "GENERIC":  # tool results follow their calls in order
+            if pending and pending.pop(0) == "run_command":
+                outputs.append(str(s.get("content", "")))
+        elif kind == "PLANNER_RESPONSE":
+            calls = [tc for tc in s.get("tool_calls") or [] if isinstance(tc, dict)]
+            pending = [tc.get("name") for tc in calls]
+            if in_turn and not calls and s.get("content"):
+                reply = str(s["content"])
+            for tc in calls:
+                seq += in_turn
+                name = tc.get("name", "")
+                args = tc.get("args") or tc.get("arguments") or {}
+                if not isinstance(args, dict):
+                    args = {}
+                if name == "run_command":
+                    commands.append(str(args.get("CommandLine", "")))
+                    if in_turn:
+                        cmds.append(seq)
+                elif name == "read_file":
+                    opened.add(os.path.basename(extract_path(args)))
+                elif name == "invoke_subagent" or (isinstance(name, str) and name.endswith("delegate_task")):
+                    if in_turn:  # T3 Code delegates through mcp_t3-code_delegate_task with a lowercase role
+                        delegated = True
+                        role = str(args.get("role", "")) if name != "invoke_subagent" else "%s %s" % (
+                            args.get("TypeName", ""), args.get("Role", ""))
+                        if REVIEWER_RE.search(role):
+                            reviewers.append(seq)
+                elif name in EDIT_TOOLS:
+                    p = extract_path(args)
+                    if not p:
+                        continue
+                    opened.add(os.path.basename(p))
+                    if not in_turn:
+                        continue
+                    pr = os.path.realpath(p if os.path.isabs(p) else os.path.join(cwd_real, p))
+                    if is_doc(p):
+                        written.append(written_text(args))
+                        continue
+                    if under(pr, art_real):
+                        continue
+                    # scratch files in the system temp dir are helpers, unless the workspace itself lives there
+                    if any(under(pr, t) for t in TMP_ROOTS) and not any(under(pr, r) for r in roots):
+                        continue
+                    whole, lines = edit_size(args)
+                    edits.append(dict(seq=seq, path=pr, lines=lines, whole=whole, test=is_test(pr, cwd_real)))
+    return dict(edits=edits, cmds=cmds, reviewers=reviewers, already_nudged=already_nudged, delegated=delegated,
+                docs="\n".join(written), reply=reply, opened=opened, commands=commands, outputs=outputs,
+                user_text=user_text)
+
+
+def cited(text, marked=False):
+    """Code files a text cites with a line number; lines already marked `not verified` count only if `marked`."""
+    return {m.group(1) for line in text.splitlines() if marked or UNVERIFIED_MARK not in line.lower()
+            for m in CITE_RE.finditer(line)}
+
+
+def secondhand_citations(turn):
+    """Files cited with a line number, in a turn that used a subagent, that the main agent has not seen first-hand.
+
+    It never read or edited them, never named them in a command, never saw a line of them in its own
+    command output, and the user did not name them.
+    """
+    if not turn["delegated"]:
+        return []
+    names = cited(turn["docs"] + "\n" + turn["reply"]) - turn["opened"]
+    if not names:
+        return []
+    named = "\n".join(turn["commands"] + turn["user_text"])
+    names = sorted(name for name in names if name not in named)
+    if not names:
+        return []
+    seen = "\n".join(turn["outputs"])  # grep hits and tracebacks are first-hand too
+    return [name for name in names if not re.search(re.escape(name) + r'(?::\d|", line \d)', seen)]
 
 
 def evaluate(d):
@@ -179,17 +253,18 @@ def evaluate(d):
     turn = parse_current_turn(
         d.get("transcriptPath", ""), d.get("artifactDirectoryPath", ""), d.get("cwd") or "", d.get("workspacePaths"),
     )
-    if not turn or turn["already_nudged"] or not turn["edits"]:
+    if not turn or turn["already_nudged"]:
         return {}
 
     edits = turn["edits"]
-    first_edit, last_edit = edits[0]["seq"], edits[-1]["seq"]
+    first_edit, last_edit = (edits[0]["seq"], edits[-1]["seq"]) if edits else (0, 0)
     size = {}  # per file: a whole-file write replaces whatever this turn did to it before
     for e in edits:
         size[e["path"]] = e["lines"] if e["whole"] else size.get(e["path"], 0) + e["lines"]
     tests = {e["path"] for e in edits if e["test"]}
     non_test = [n for p, n in size.items() if p not in tests and n > 0]
     nfiles, nlines = len(non_test), sum(non_test)
+    major = nfiles >= MAJOR_FILES or nlines > MAJOR_LINES
     findings = []
 
     # 1. Nothing was run after the last code edit (test files included: an edited test must be run too)
@@ -201,12 +276,35 @@ def evaluate(d):
         )
 
     # 2. Major non-test change with no reviewer dispatched once the edits had begun
-    if (nfiles >= MAJOR_FILES or nlines > MAJOR_LINES) and not any(r > first_edit for r in turn["reviewers"]):
+    if major and not any(r > first_edit for r in turn["reviewers"]):
         findings.append(
             f"Non-test code changes in this turn reached the major threshold ({nfiles} files / ~{nlines} lines) "
             "without an independent review. Dispatch a fresh-context reviewer subagent (role name containing "
-            "\"reviewer\") per global AGENTS.md to verify requirements, parallel entries, unnecessary code, "
-            "and Hard Rules 1-5 before finishing."
+            "\"reviewer\") per global AGENTS.md: hand it your verification commands with their raw output and every "
+            "deliverable, and have it check requirements, parallel entries, unnecessary code, your completion claim "
+            "against that output, and Hard Rules 1-5 before finishing."
+        )
+
+    # 3. Line-level evidence taken from a subagent's report without opening the file (edits or not)
+    unopened = secondhand_citations(turn)
+    if unopened:
+        findings.append(
+            f"Your plan or report cites line-level evidence in {len(unopened)} file(s) you have not opened yourself "
+            f"this session ({', '.join(unopened[:6])}{' and more' if len(unopened) > 6 else ''}), in a turn that "
+            "used a subagent. A subagent's report is a lead, not evidence: open that code, comments on its design "
+            "intent included, then confirm, correct, or retract each finding, or mark it `not verified`."
+        )
+
+    # 4. Major work is challenged once, whatever the checks above found: agents retract a wrong finding or
+    # admit an unreported failure when asked, so ask. A written plan or report is major when it cites as
+    # many files as a major change touches, marked `not verified` or not (a careful plan marks a lot).
+    if major or len(cited(turn["docs"], marked=True)) >= MAJOR_FILES:
+        findings.append(
+            "This was major work, so challenge it once before you finish and put the answers in your report: what "
+            "existing behavior could each change, made or proposed, break; which findings did you not verify "
+            "first-hand; which failing or unexplained results did your tools print, and what was left unchecked; "
+            "which inputs was each fix confirmed on besides the one it was tuned on. Answer from the code and "
+            "tool output, then correct or retract whatever does not hold."
         )
 
     if not findings:

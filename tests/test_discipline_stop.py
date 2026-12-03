@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 MOD_PATH = os.path.join(
@@ -71,6 +72,25 @@ def subagent(role, type_name="self"):
     return ("invoke_subagent", {"Prompt": "inspect the diff", "Role": role, "TypeName": type_name})
 
 
+def read(path):
+    return ("read_file", {"Path": path})
+
+
+def report(text):
+    """A subagent's report arriving in the main conversation (the hook never reads it; it is here for realism)."""
+    return {"type": "SYSTEM_MESSAGE", "source": "SYSTEM", "status": "DONE", "content": (
+        "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n"
+        "[Message] timestamp=2026-01-01T00:00:00Z sender=00000000-0000-4000-8000-000000000001 "
+        f"priority=MESSAGE_PRIORITY_HIGH content={text}\n</SYSTEM_MESSAGE>")}
+
+
+def output(text):
+    return {"type": "GENERIC", "source": "MODEL", "status": "DONE", "content": text}
+
+
+CHALLENGE = "challenge it once before you finish"
+
+
 class DisciplineStopTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -108,6 +128,12 @@ class DisciplineStopTest(unittest.TestCase):
         self.assertIn("[DISCIPLINE_CHECK]", result["reason"])
         for n in needles:
             self.assertIn(n, result["reason"])
+
+    def assertOnlyChallenged(self, result):
+        """Major work that passed every check still gets the self-challenge, and nothing else."""
+        self.assertNudged(result, CHALLENGE)
+        for other in ("No verification command", "major threshold", "not opened yourself", "(1)"):
+            self.assertNotIn(other, result["reason"])
 
     # ---- verification after the last edit ----
 
@@ -194,7 +220,7 @@ class DisciplineStopTest(unittest.TestCase):
         four = [edit(self.p(n)) for n in ("a.py", "b.py", "c.py", "d.py")]
         steps = [user("refactor"), agent(calls=four), agent(calls=[cmd()]),
                  agent(calls=[subagent("Independent Code Reviewer", "research")]), agent("Done.")]
-        self.assertEqual(self.run_hook(steps), {})
+        self.assertOnlyChallenged(self.run_hook(steps))
 
     def test_only_a_reviewer_after_the_edits_counts(self):
         four = [edit(self.p(n)) for n in ("a.py", "b.py", "c.py", "d.py")]
@@ -207,16 +233,16 @@ class DisciplineStopTest(unittest.TestCase):
         # review counts once the edits have begun; fixing its findings afterwards does not void it
         mid = [user("refactor"), agent(calls=four[:1]), agent(calls=[subagent("Independent Code Reviewer")]),
                agent(calls=four[1:]), agent(calls=[cmd()]), agent("Done.")]
-        self.assertEqual(self.run_hook(mid), {})
+        self.assertOnlyChallenged(self.run_hook(mid))
 
     def test_reviewer_is_recognised_by_type_or_role_name(self):
         four = [edit(self.p(n)) for n in ("a.py", "b.py", "c.py", "d.py")]
         def reviewed_by(role, type_name):
             return self.run_hook([user("refactor"), agent(calls=four), agent(calls=[cmd()]),
                                   agent(calls=[subagent(role, type_name)]), agent("Done.")])
-        self.assertEqual(reviewed_by("Checks the diff", "independent-reviewer"), {})
-        self.assertEqual(reviewed_by("Code Review", "self"), {})
-        self.assertEqual(reviewed_by("Peer Reviewer", "self"), {})
+        self.assertOnlyChallenged(reviewed_by("Checks the diff", "independent-reviewer"))
+        self.assertOnlyChallenged(reviewed_by("Code Review", "self"))
+        self.assertOnlyChallenged(reviewed_by("Peer Reviewer", "self"))
         self.assertNudged(reviewed_by("UI Preview Builder", "previewer"), "major threshold")
 
     def test_t3_code_review_delegation_counts_as_review(self):
@@ -225,7 +251,7 @@ class DisciplineStopTest(unittest.TestCase):
             call = ("mcp_t3-code_delegate_task", {"role": role, "title": title, "task": "inspect the diff", "mode": "async",
                                                  "target": {"driverKind": "antigravity"}, "toolSummary": "delegate"})
             return self.run_hook([user("refactor"), agent(calls=four), agent(calls=[cmd()]), agent(calls=[call]), agent("Done.")])
-        self.assertEqual(delegated("review", "Independent review of the refactor"), {})
+        self.assertOnlyChallenged(delegated("review", "Independent review of the refactor"))
         # the role decides, not the title: implementing review feedback is not a review
         self.assertNudged(delegated("implementation", "Apply code review feedback"), "major threshold")
         self.assertNudged(delegated("research", "Survey call sites"), "major threshold")
@@ -249,10 +275,176 @@ class DisciplineStopTest(unittest.TestCase):
         steps = [user("refactor"), agent(calls=four), agent(calls=[cmd()]), agent("Done.")]
         self.assertNudged(self.run_hook(steps, cwd=ws, workspacePaths=[ws]), "major threshold (4 files")
 
-    def test_both_findings_are_reported_in_one_nudge(self):
+    def test_all_findings_are_reported_in_one_nudge(self):
         four = [edit(self.p(n)) for n in ("a.py", "b.py", "c.py", "d.py")]
         r = self.run_hook([user("refactor"), agent(calls=four), agent("Refactored.")])
-        self.assertNudged(r, "(1) No verification command", "(2) Non-test code changes", "major threshold")
+        self.assertNudged(r, "(1) No verification command", "(2) Non-test code changes", "major threshold",
+                          "(3) This was major work, so " + CHALLENGE)
+
+    # ---- evidence taken from a subagent's report without opening the file ----
+
+    def audit(self, *middle, plan="Item 2: `quota.py:12` already caps retries; pass the cap at `src/caller.py:10`.",
+              final="The plan is ready for your review.", lead=None):
+        """A plan-only turn: research subagent dispatched, its report received, a plan written as an artifact."""
+        steps = [lead or user("audit the orders code, change nothing"),
+                 agent(calls=[subagent("Orders Auditor", "research")]), tool_result(),
+                 report("`src/orders/quota.py:12` sets retries to 5."),
+                 agent(calls=[read(self.p("src/caller.py"))]), tool_result(),
+                 *middle,
+                 agent(calls=[("write_file", {"Path": os.path.join(self.art, "plan.md"), "Content": plan})]), tool_result(),
+                 agent(final)]
+        return self.run_hook(steps)
+
+    def test_citing_lines_only_a_subagent_read_is_nudged(self):
+        r = self.audit()
+        self.assertNudged(r, "1 file(s) you have not opened yourself this session (quota.py)", "subagent's report",
+                          "mark it `not verified`")
+        for absent in ("caller.py,", "No verification command", "major threshold"):
+            self.assertNotIn(absent, r["reason"])
+        # the same citation in the chat reply rather than in a written plan
+        self.assertNudged(self.audit(plan="See the reply.", final="Fix `quota.py:12`."), "(quota.py)")
+
+    def test_first_hand_contact_with_the_file_satisfies_it(self):
+        target = self.p("src/orders/quota.py")
+        self.assertEqual(self.audit(agent(calls=[read(target)]), tool_result()), {})
+        self.assertEqual(self.audit(agent(calls=[edit(target)]), tool_result(), agent(calls=[cmd()]), tool_result()), {})
+        self.assertEqual(self.audit(agent(calls=[cmd("sed -n 1,60p src/orders/quota.py")]), tool_result()), {})
+        grep_hit = [agent(calls=[cmd("rg -n retries src")]), output("src/orders/quota.py:12:    \"retries\": 5,")]
+        self.assertEqual(self.audit(*grep_hit), {})
+        traceback = [agent(calls=[cmd("python3 run.py")]), output('  File "/repo/src/orders/quota.py", line 12, in allow')]
+        self.assertEqual(self.audit(*traceback), {})
+        # a bare listing of the name is not a look at its lines, and neither is another tool's result
+        listing = [agent(calls=[cmd("git status --short")]), output(" M src/orders/quota.py\n M src/caller.py")]
+        self.assertNudged(self.audit(*listing), "(quota.py)")
+        other_tool = [agent(calls=[read(self.p("docs/handover.md"))]), output("see src/orders/quota.py:12")]
+        self.assertNudged(self.audit(*other_tool), "(quota.py)")
+        # results are matched to their calls in order, so only the command's own output is first-hand
+        two = agent(calls=[read(self.p("docs/handover.md")), cmd("rg -n retries src")])
+        self.assertEqual(self.audit(two, output("nothing here"), output("src/orders/quota.py:12: retries = 5")), {})
+        self.assertNudged(self.audit(two, output("see src/orders/quota.py:12"), output("no matches")), "(quota.py)")
+
+    def test_first_hand_contact_in_an_earlier_turn_counts(self):
+        def session(*earlier):
+            return self.run_hook([*earlier, user("audit"), agent(calls=[subagent("Auditor", "research")]), tool_result(),
+                                  report("quota.py:12 caps it"), agent("Item 2: `quota.py:12` caps it.")])
+        self.assertNudged(session(user("hello"), agent("Hi.")), "(quota.py)")
+        self.assertEqual(session(user("start with src/orders/quota.py"), agent("OK.")), {})
+        self.assertEqual(session(user("look"), agent(calls=[cmd("sed -n 1,40p src/orders/quota.py")]), tool_result(), agent("Seen.")), {})
+        self.assertEqual(session(user("look"), agent(calls=[cmd("rg -n retries src")]), output("src/orders/quota.py:12: retries = 5"),
+                                 agent("Seen.")), {})
+
+    def test_plans_written_through_edits_are_scanned_too(self):
+        path = os.path.join(self.art, "plan.md")
+        single = ("edit_file", {"Path": path, "Target": "Item 2: TBD", "Replacement": "Item 2: `quota.py:12` caps it."})
+        chunks = ("edit_file", {"Path": path, "Edits": [{"Target": "Item 1: TBD", "Replacement": "Item 1: nothing."},
+                                                       {"Target": "Item 2: TBD", "Replacement": "Item 2: `quota.py:12` caps it."}]})
+        for call in (single, chunks):
+            self.assertNudged(self.audit(agent(calls=[call]), tool_result(), plan="See the items."), "(quota.py)")
+
+    def test_marked_unverified_or_named_by_the_user_is_not_second_hand(self):
+        self.assertEqual(self.audit(plan="Item 2 (not verified): `quota.py:12` caps retries."), {})
+        self.assertEqual(self.audit(plan="Item 2. Not verified: `quota.py:12` caps retries."), {})
+        self.assertEqual(self.audit(plan="Item 2 (NOT VERIFIED): `quota.py:12` caps retries."), {})
+        self.assertNudged(self.audit(plan="Item 2: `quota.py:12` caps it.\nItem 3 (not verified): unrelated."), "(quota.py)")
+        self.assertEqual(self.audit(lead=user("audit src/orders/quota.py and change nothing")), {})
+
+    def test_citation_forms_and_file_kinds(self):
+        for cite in ("[quota](file:///repo/src/orders/quota.py#L1-L55)", "/repo/src/orders/quota.py:12",
+                     "src/orders/quota.py:12-18", "`quota.py:12`"):
+            self.assertNudged(self.audit(plan=f"Item 2: {cite} caps it."), "(quota.py)")
+        for no_line in ("quota.py", "src/orders/quota.py is involved", "docs/design.md:12", "v1.2:12"):
+            self.assertEqual(self.audit(plan=f"Item 2: {no_line}"), {}, no_line)
+        many = " ".join(f"`m{i}.py:1`" for i in range(8))
+        self.assertNudged(self.audit(plan=many), "8 file(s)", "(m0.py, m1.py, m2.py, m3.py, m4.py, m5.py and more)")
+
+    def test_second_hand_needs_a_delegate_in_the_turn(self):
+        alone = [user("explain"), agent("`quota.py:12` caps it.")]
+        self.assertEqual(self.run_hook(alone), {})
+        # a report from an earlier turn is still second-hand when a later delegating turn cites it
+        later = [user("audit"), agent(calls=[subagent("Auditor", "research")]), tool_result(), report("quota.py:12 caps it"),
+                 agent("Waiting for your go-ahead."),
+                 user("redo it"), agent(calls=[subagent("Second Auditor", "research")]), tool_result(),
+                 agent("Item 2: `quota.py:12` caps it.")]
+        self.assertNudged(self.run_hook(later), "(quota.py)")
+        # ...but a turn that used no subagent itself is left alone, even after one that did
+        quiet = later[:5] + [user("summarise"), agent("Item 2: `quota.py:12` caps it.")]
+        self.assertEqual(self.run_hook(quiet), {})
+        # reading it in an earlier turn counts for the whole session
+        earlier_read = [user("look"), agent(calls=[read(self.p("src/orders/quota.py"))]), tool_result(), agent("Seen.")] + later[5:]
+        self.assertEqual(self.run_hook(earlier_read), {})
+
+    def test_t3_code_delegate_hand_back_is_second_hand_too(self):
+        hand_back = {"type": "USER_INPUT", "source": "USER_EXPLICIT", "status": "DONE",
+                     "content": "<USER_REQUEST>\nDelegated task node:delegated-task:command%3A1 finished: changed focus.py:10-20\n</USER_REQUEST>"}
+        steps = [user("delegate it"), agent(calls=[("mcp_t3-code_delegate_task", {"role": "implementation", "title": "Do it", "task": "x"})]),
+                 tool_result(), agent("Delegated."), hand_back, agent("Done: see `focus.py:10-20`.")]
+        self.assertNudged(self.run_hook(steps), "(focus.py)")
+        steps[-1] = agent("The delegate reports it is done.")
+        self.assertEqual(self.run_hook(steps), {})
+        # the user quoting or imitating a hand-back is still the user, and has named the file
+        for text in ("The log says 'Delegated task node:delegated-task:command%3A1 finished' for focus.py, why?",
+                     "Delegated task 7 is about focus.py, explain it"):
+            self.assertEqual(self.run_hook([user(text), agent("See `focus.py:10`.")]), {}, text)
+
+    def test_second_hand_finding_joins_the_others_in_one_nudge(self):
+        steps = [user("fix it"), agent(calls=[subagent("Auditor", "research")]), tool_result(), report("quota.py:12"),
+                 agent(calls=[edit(self.p("a.py"))]), tool_result(), agent("Fixed per `quota.py:12`.")]
+        r = self.run_hook(steps)
+        self.assertNudged(r, "(1) No verification command", "(2) Your plan or report cites line-level evidence in 1 file(s)")
+        self.assertEqual(self.run_hook(steps, fullyIdle=False), {})
+        self.assertEqual(self.run_hook(steps + [nudge(), agent("Noted.")]), {})
+
+    # ---- the self-challenge that closes major work ----
+
+    def plan_turn(self, plan, where=None, final="The plan is ready for your review.", extra=()):
+        """A turn that changes no code and writes a document."""
+        path = where or os.path.join(self.art, "plan.md")
+        return [user("plan the refactor, change nothing"), agent(calls=[read(self.p("a.py"))]), tool_result(), *extra,
+                agent(calls=[("write_file", {"Path": path, "Content": plan})]), tool_result(), agent(final)]
+
+    def test_major_change_is_challenged_even_when_verified_and_reviewed(self):
+        four = [edit(self.p(n)) for n in ("a.py", "b.py", "c.py", "d.py")]
+        tail = [agent(calls=[cmd()]), agent(calls=[subagent("Independent Code Reviewer")]), agent("Done.")]
+        r = self.run_hook([user("refactor"), agent(calls=four), *tail])
+        self.assertOnlyChallenged(r)
+        self.assertNudged(r, "what existing behavior could each change", "not verify first-hand",
+                          "failing or unexplained results", "besides the one it was tuned on", "Answer from the code and tool output")
+        # below the major threshold nothing is asked
+        self.assertEqual(self.run_hook([user("refactor"), agent(calls=four[:3]), *tail]), {})
+        # asked once: not again after the nudge, and not while background work is still running
+        self.assertEqual(self.run_hook([user("refactor"), agent(calls=four), *tail, nudge(), agent("Answered.")]), {})
+        self.assertEqual(self.run_hook([user("refactor"), agent(calls=four), *tail], fullyIdle=False), {})
+
+    def test_plan_citing_as_many_files_as_a_major_change_is_challenged(self):
+        cites = ["`a.py:10`", "[b](file:///repo/src/b.ts#L5-L9)", "src/c.go:7", "`d.yaml:3`"]
+        plan = "\n".join(f"Step {i}: change {c}." for i, c in enumerate(cites, 1))
+        self.assertOnlyChallenged(self.run_hook(self.plan_turn(plan)))
+        # a report written into the repository or elsewhere is a written plan just the same
+        self.assertOnlyChallenged(self.run_hook(self.plan_turn(plan, where=self.p("docs/audit.md"))))
+        # a careful plan that marks what it did not check is still a plan (seen in a live session)
+        marked = "\n".join(line + " (external callers not verified)" for line in plan.splitlines())
+        self.assertOnlyChallenged(self.run_hook(self.plan_turn(marked)))
+        # one file fewer, the same file cited four times, or no line numbers: not major
+        self.assertEqual(self.run_hook(self.plan_turn("\n".join(plan.splitlines()[:3]))), {})
+        self.assertEqual(self.run_hook(self.plan_turn("See `a.py:1`, `a.py:20`, `a.py:300` and `a.py:4000`.")), {})
+        self.assertEqual(self.run_hook(self.plan_turn("Touch a.py, b.ts, c.go, d.yaml and e.py.")), {})
+        # an answer in the chat is not a written plan, however many files it cites
+        self.assertEqual(self.run_hook(self.plan_turn("See the reply.", final=plan)), {})
+        # a routine, verified code change in the same turn does not excuse the plan
+        routine = [agent(calls=[edit(self.p("a.py"))]), agent(calls=[cmd()]), tool_result()]
+        self.assertOnlyChallenged(self.run_hook(self.plan_turn(plan, extra=routine)))
+
+    def test_one_very_long_line_does_not_slow_the_hook_down(self):
+        blob = "%2F" * 30000 + " " + "ab/" * 30000  # 180 KB on one line, as in an encoded URL or a minified file
+        started = time.time()
+        self.assertEqual(self.run_hook(self.plan_turn(blob + " see `quota.py:12`")), {})
+        self.assertLess(time.time() - started, 1.5)
+
+    def test_challenge_joins_a_second_hand_finding(self):
+        plan = "Change `quota.py:12`, `a.py:1`, `b.py:2` and `c.py:3`."
+        r = self.audit(agent(calls=[read(self.p(n)) for n in ("a.py", "b.py", "c.py")]), tool_result(), plan=plan)
+        self.assertNudged(r, "(1) Your plan or report cites line-level evidence in 1 file(s)", "(quota.py)",
+                          "(2) This was major work, so " + CHALLENGE)
 
     # ---- when the hook stays silent ----
 
@@ -289,7 +481,7 @@ class DisciplineStopTest(unittest.TestCase):
         self.assertEqual(self.run_hook(steps, continuationActive=True), {})
         self.assertEqual(self.run_hook(steps, terminationReason="USER_CANCELED"), {})
 
-    def test_turns_without_code_edits_are_ignored(self):
+    def test_plain_turns_without_code_edits_are_ignored(self):
         qa = [user("plan?"), agent("1. Remove the intro in render.py.\n2. Drop the cache gate in pipeline.py. Sounds great.")]
         docs = [user("fix typo"), agent(calls=[edit(self.p("README.md"))]), agent("Fixed.")]
         plan = [user("plan it"), agent(calls=[write(os.path.join(self.art, "plan.py"), 50)]), agent("Planned.")]
@@ -353,6 +545,10 @@ class DisciplineStopTest(unittest.TestCase):
         steps = [user("update"), agent(calls=[edit(self.p("a.py"))]), agent("Updated.")]
         result, _ = self.run_script(json.dumps(self.payload(steps)))
         self.assertNudged(result, "No verification command")
+        plan = self.plan_turn("Change `a.py:1`, `b.py:2`, `c.py:3` and `d.py:4`.")
+        self.assertOnlyChallenged(self.run_script(json.dumps(self.payload(plan)))[0])
+        second_hand = [user("audit"), agent(calls=[subagent("Auditor", "research")]), tool_result(), agent("See `quota.py:12`.")]
+        self.assertNudged(self.run_script(json.dumps(self.payload(second_hand)))[0], "(quota.py)")
         self.assertEqual(self.run_script("not json"), ({}, ""))
         self.assertEqual(self.run_script("[]"), ({}, ""))
         self.assertEqual(self.run_script(json.dumps(self.payload(steps, transcriptPath=True))), ({}, ""))

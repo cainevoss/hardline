@@ -1,0 +1,11 @@
+{
+  "discipline-stop": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./discipline_stop.py",
+        "timeout": 8
+      }
+    ]
+  }
+}

@@ -93,7 +93,7 @@ def edit_size(args):
         )
     content = first(args, WRITE_KEYS, None)
     if content is not None:
-        return True, len(str(content).splitlines())
+        return not args.get("Append"), len(str(content).splitlines())
     return False, changed_lines(str(first(args, OLD_KEYS)), str(first(args, NEW_KEYS)))
 
 
@@ -144,6 +144,9 @@ def parse_current_turn(transcript_path, artifact_dir, cwd, workspaces):
                 cmds.append(seq)
             elif name == "invoke_subagent":
                 if REVIEWER_RE.search("%s %s" % (args.get("TypeName", ""), args.get("Role", ""))):
+                    reviewers.append(seq)
+            elif isinstance(name, str) and name.endswith("delegate_task"):  # T3 Code: mcp_t3-code_delegate_task
+                if REVIEWER_RE.search(str(args.get("role", ""))):
                     reviewers.append(seq)
             elif name in EDIT_TOOLS:
                 p = extract_path(args)

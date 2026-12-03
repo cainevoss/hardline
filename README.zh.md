@@ -24,8 +24,9 @@
    - 其他工具：放当前仓库根目录 ./AGENTS.md（拿不准先问我）。
 3. 如果目标路径已有规则文件，不要直接覆盖，先给我看 diff 或合并方案再写入。
 4. 如果我当前用的是 Antigravity，先问我是否同时安装可选的 Stop 钩子：
-   - 拉取 hooks/discipline_stop.py 到 ~/.gemini/config/discipline_stop.py 并加执行权限；
-   - 将 hooks/hooks.json 里的 "discipline-stop" 配置安全合并进 ~/.gemini/config/hooks.json（保留原有其他 hooks，不整文件覆盖）。
+   - 拉取 hooks/discipline_stop.py 和 hooks/discipline_doctor.py 到 ~/.gemini/config/ 并加执行权限；
+   - 将 hooks/hooks.json 里的 "discipline-stop" 和 "discipline-doctor" 配置安全合并进 ~/.gemini/config/hooks.json（保留原有其他 hooks，不整文件覆盖）；
+   - 运行 python3 ~/.gemini/config/discipline_doctor.py 并把报告给我看。
 5. 不要改动其他无关文件。完成后提醒我新开一个会话做 5 秒加载验证。
 ```
 
@@ -71,6 +72,8 @@
    - 两个问题合并在同一次提醒里；后台命令或子代理还在跑时（`fullyIdle: false`）保持安静，不提前打断；
    - 自动跳过所有子代理、没有代码改动的轮次（纯问答、纯分析、纯文档/typo 修改），以及工作区之外 `/tmp` 下的临时脚本。
 
+   `hooks/discipline_doctor.py` 负责不让钩子悄悄消失。它注册在 `SessionStart` 上：Stop 钩子在位时一声不响；一旦钩子脚本丢失，或某个 [T3 Code](#t3-code) profile 没有链接到你的钩子，就给你（而不是模型）显示一行警告。它只能在加载了你的钩子的会话里出声，所以完整情况要手动运行看报告，报告里还有钩子已经提醒过多少次。
+
 ---
 
 ## 手动安装
@@ -114,12 +117,13 @@ curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
 仅依赖系统自带的 Python 3，无需安装任何第三方库：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/hooks/discipline_stop.py \
-  -o ~/.gemini/config/discipline_stop.py
-chmod +x ~/.gemini/config/discipline_stop.py
+for f in discipline_stop.py discipline_doctor.py; do
+  curl -fsSL "https://raw.githubusercontent.com/cainevoss/hardline/main/hooks/$f" -o ~/.gemini/config/"$f"
+  chmod +x ~/.gemini/config/"$f"
+done
 ```
 
-将 [`hooks/hooks.json`](./hooks/hooks.json) 中的 `discipline-stop` 配置合并进 `~/.gemini/config/hooks.json`：
+将 [`hooks/hooks.json`](./hooks/hooks.json) 中的配置合并进 `~/.gemini/config/hooks.json`（`discipline-doctor` 是可选的会话启动体检）：
 
 ```json
 {
@@ -131,9 +135,38 @@ chmod +x ~/.gemini/config/discipline_stop.py
         "timeout": 8
       }
     ]
+  },
+  "discipline-doctor": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./discipline_doctor.py --hook",
+        "timeout": 8
+      }
+    ]
   }
 }
 ```
+
+确认钩子真的挂上了（它会用注册的那条命令跑一次虚构的“改了代码没验证”）：
+
+```bash
+python3 ~/.gemini/config/discipline_doctor.py
+```
+
+已经装过旧版：把上面两步再做一遍即可更新（脚本会被替换；`hooks.json` 里没有 `discipline-doctor` 项的话补上），然后运行检查命令。链接过 T3 Code 的再运行一次 `--fix`。
+
+#### T3 Code
+
+T3 Code 给 Antigravity 用的是私有 profile（`~/.t3/userdata/providers/antigravity/<id>/`），它会共享你的规则，但不共享钩子。用下面的命令把你的钩子链接进每个 profile（共享的是整份 `hooks.json`，所以里面注册的所有钩子都会在 T3 Code 里生效）：
+
+```bash
+python3 ~/.gemini/config/discipline_doctor.py --fix
+```
+
+之后新开的线程就会带上钩子。以后如果某个 profile 缺了这些链接（比如你又加了一个 Antigravity 实例），你下一次在 Antigravity CLI 或桌面应用里、或在已经链接好的 profile 里开会话时会收到提醒。没链接的那个 profile 自己发不出提醒，因为它根本不加载钩子：如果你只通过 T3 Code 使用 Antigravity，改动它的 provider 之后请手动再跑一次报告。
+
+需要知道的副作用：只要 profile 里的 `hooks.json` 有内容，T3 Code 就不再让这个 Antigravity 实例承担它自己的辅助文本生成（线程标题、提交信息）。如果你依赖这个功能，请在 T3 Code 设置里另选一个文本生成模型（依据 T3 Code 0.1.13 核对）。
 
 ---
 
@@ -146,7 +179,7 @@ chmod +x ~/.gemini/config/discipline_stop.py
   # 恢复开启：
   rm ~/.gemini/config/DISCIPLINE_HOOK_OFF
   ```
-- **彻底卸载钩子**：删掉 `~/.gemini/config/hooks.json` 里的 `discipline-stop` 项即可（没有其他 hook 时写 `{}`）。
+- **彻底卸载钩子**：删掉 `~/.gemini/config/hooks.json` 里的 `discipline-stop` 和 `discipline-doctor` 两项即可（没有其他 hook 时写 `{}`）。如果链接过 T3 Code，再删掉 `~/.t3/userdata/providers/antigravity/*/config/` 里的那几个链接。
 - **防止规则膨胀**：如果平时使用 `/learn` 自动追加经验，建议定期看一眼 `AGENTS.md`，保持在 30 行以内。
 
 ---
@@ -158,15 +191,17 @@ chmod +x ~/.gemini/config/discipline_stop.py
 ├── AGENTS.md                     # 23 行通用全局规则（纯英文）
 ├── hooks/
 │   ├── discipline_stop.py        # 可选 Antigravity Stop 钩子（纯 Python 标准库）
+│   ├── discipline_doctor.py      # 体检：会话启动警告、报告、T3 Code 链接
 │   └── hooks.json                # 钩子配置（使用相对路径，零硬编码）
 ├── tests/
-│   └── test_discipline_stop.py   # 31 项钩子单元测试（真实 transcript 格式 + stdin/stdout 入口）
+│   ├── test_discipline_stop.py   # 32 项钩子单元测试（真实 transcript 格式 + stdin/stdout 入口）
+│   └── test_discipline_doctor.py # 18 项体检单元测试（临时 home 目录，以注册的命令为入口）
 ├── README.md                     # 英文说明文档
 ├── README.zh.md                  # 简体中文说明文档
 └── LICENSE
 ```
 
-运行钩子单元测试：
+运行单元测试：
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -192,10 +227,12 @@ python3 -m unittest discover -s tests -v
 - `hooks/discipline_stop.py` 依赖 Antigravity 的 `hooks.json` 与 `transcript_full.jsonl` 协议；Claude Code / Codex 用户直接使用 `AGENTS.md` 即可，如需钩子需按各自客户端格式适配。
 - 钩子只做结构化检查，与对话语言无关：它看的是工具调用，不看回复文字。「0 读文件出方案」和「主观听感断言」交给红线 1 与红线 5 约束；用正则抓这两类会误伤正常的拒绝和日常用语。
 - 「改完代码漏验证」检查只验证最后一次编辑后是否执行过命令，无法替代模型核查命令质量（由红线 3 与独立审查兜底）。通过 shell 命令做的修改（`sed -i`、重定向、代码生成器）它看不到。
-- 审查靠名称识别：子代理的类型或角色名里含 "review"（即 `AGENTS.md` 要求的命名），且是在本轮第一次代码编辑之后派出的，才算数。
+- 审查靠名称识别：子代理的类型或角色名里含 "review"（即 `AGENTS.md` 要求的命名），且是在本轮第一次代码编辑之后派出的，才算数。T3 Code 里 role 为 `review` 的 `delegate_task` 同样算数。
 - 改动规模统计的是编辑量，不是净 diff：每个文件取最后一次整文件写入的行数，加上之后各次编辑改动的行数。整文件覆盖一个已有文件会把新内容全部计入，反复改同几行会每次都计。
 - 每轮只提醒一次，提醒之后做的事不会再检查。
-- 对 `fullyIdle` 的等待依据的是 Antigravity 官方 `Stop` 钩子契约，尚未在真实会话里观察过。一个永远不结束的后台任务（没按守护进程方式启动的服务）会让钩子在该轮保持沉默。
+- 子代理或后台命令还在运行时，Antigravity 报告 `fullyIdle: false`，钩子会等到之后那次停顿再判断（在 Antigravity 1.5.23 的 ACP 模式下实测，T3 Code 用的就是这个模式）。一个永远不结束的后台任务（没按守护进程方式启动的服务）会让钩子在该轮保持沉默。
+- 会话启动体检只在加载了你的钩子的地方运行。没链接的 T3 Code profile 内部、或者 `hooks.json` 本身丢失或损坏时，它发不出警告；这两种情况靠手动报告发现。
+- 会话启动警告用的是 `errorMessage` 步骤：ACP 模式下它会送到用户面前而不进入模型上下文；CLI 的打印模式（`-p`）只把它记进 transcript，不会打印出来。文档里的 `metadata.user_markdown` 写法在 Antigravity 1.5.23 上会让钩子调用失败，所以没有采用。
 
 ## 协议
 

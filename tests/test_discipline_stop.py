@@ -169,6 +169,9 @@ class DisciplineStopTest(unittest.TestCase):
         block[0], block[349] = "first = 1", "last = 1"
         far_apart = ("edit_file", {"Path": self.p("a.py"), "Target": target, "Replacement": "\n".join(block)})
         self.assertEqual(self.run_hook(turn(far_apart)), {})
+        # an appending write adds to what the turn already wrote instead of replacing it
+        append = ("write_file", {"Path": self.p("a.py"), "Content": body(2), "Append": True})
+        self.assertNudged(self.run_hook(turn(write(self.p("a.py"), 299), append)), "(1 files / ~301 lines)")
         # empty files are not a change of any size
         self.assertEqual(self.run_hook(turn(*[write(self.p(f"pkg{i}/__init__.py"), 0) for i in range(4)])), {})
 
@@ -215,6 +218,17 @@ class DisciplineStopTest(unittest.TestCase):
         self.assertEqual(reviewed_by("Code Review", "self"), {})
         self.assertEqual(reviewed_by("Peer Reviewer", "self"), {})
         self.assertNudged(reviewed_by("UI Preview Builder", "previewer"), "major threshold")
+
+    def test_t3_code_review_delegation_counts_as_review(self):
+        four = [edit(self.p(n)) for n in ("a.py", "b.py", "c.py", "d.py")]
+        def delegated(role, title):
+            call = ("mcp_t3-code_delegate_task", {"role": role, "title": title, "task": "inspect the diff", "mode": "async",
+                                                 "target": {"driverKind": "antigravity"}, "toolSummary": "delegate"})
+            return self.run_hook([user("refactor"), agent(calls=four), agent(calls=[cmd()]), agent(calls=[call]), agent("Done.")])
+        self.assertEqual(delegated("review", "Independent review of the refactor"), {})
+        # the role decides, not the title: implementing review feedback is not a review
+        self.assertNudged(delegated("implementation", "Apply code review feedback"), "major threshold")
+        self.assertNudged(delegated("research", "Survey call sites"), "major threshold")
 
     def test_test_files_do_not_count_toward_major(self):
         tests = [edit(self.p(f"tests/test_{n}.py")) for n in "abcd"]

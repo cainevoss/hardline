@@ -24,8 +24,9 @@ Install https://github.com/cainevoss/hardline as my global coding discipline rul
    - Otherwise: ./AGENTS.md in the current repo (ask me first if unsure).
 3. If a rule file already exists at that path, stop and show me the diff or merge plan before overwriting.
 4. If I am running Antigravity, ask whether I also want the optional Stop hook:
-   - Fetch hooks/discipline_stop.py to ~/.gemini/config/discipline_stop.py (chmod +x).
-   - Merge the "discipline-stop" entry from hooks/hooks.json into ~/.gemini/config/hooks.json without overwriting existing hooks.
+   - Fetch hooks/discipline_stop.py and hooks/discipline_doctor.py into ~/.gemini/config/ (chmod +x).
+   - Merge the "discipline-stop" and "discipline-doctor" entries from hooks/hooks.json into ~/.gemini/config/hooks.json without overwriting existing hooks.
+   - Run python3 ~/.gemini/config/discipline_doctor.py and show me its report.
 5. Do not edit any other files. When finished, tell me to start a new session and run a quick check to confirm the 5 Hard Rules loaded.
 ```
 
@@ -71,6 +72,8 @@ Global rules load into **every session across every repo**. Too thin, and agents
    - Reports both problems in one nudge, and stays quiet while background commands or subagents are still running (`fullyIdle: false`);
    - Automatically skips subagents (`conversationId != rootConversationId`), turns without code edits (Q&A, analysis, doc-only edits), and scratch files under `/tmp` outside the workspace.
 
+   `hooks/discipline_doctor.py` keeps the hook from disappearing quietly. Registered on `SessionStart`, it says nothing while the Stop hook is in place and shows you (not the model) a one-line warning when the hook's script has gone missing or a [T3 Code](#t3-code) profile is not linked to your hooks. It can only speak in sessions that load your hooks, so run it by hand for the full report, which also shows how often the hook has nudged.
+
 ---
 
 ## Manual Install
@@ -114,12 +117,13 @@ curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
 Requires Python 3 (standard library only, zero external packages):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/hooks/discipline_stop.py \
-  -o ~/.gemini/config/discipline_stop.py
-chmod +x ~/.gemini/config/discipline_stop.py
+for f in discipline_stop.py discipline_doctor.py; do
+  curl -fsSL "https://raw.githubusercontent.com/cainevoss/hardline/main/hooks/$f" -o ~/.gemini/config/"$f"
+  chmod +x ~/.gemini/config/"$f"
+done
 ```
 
-Add the `discipline-stop` entry from [`hooks/hooks.json`](./hooks/hooks.json) into `~/.gemini/config/hooks.json`:
+Add the entries from [`hooks/hooks.json`](./hooks/hooks.json) into `~/.gemini/config/hooks.json` (`discipline-doctor` is the optional session-start check):
 
 ```json
 {
@@ -131,9 +135,38 @@ Add the `discipline-stop` entry from [`hooks/hooks.json`](./hooks/hooks.json) in
         "timeout": 8
       }
     ]
+  },
+  "discipline-doctor": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./discipline_doctor.py --hook",
+        "timeout": 8
+      }
+    ]
   }
 }
 ```
+
+Check that the hook is really mounted (this runs the registered command on a made-up unverified edit):
+
+```bash
+python3 ~/.gemini/config/discipline_doctor.py
+```
+
+Updating an earlier install: repeat the two steps above (the scripts are replaced; add the `discipline-doctor` entry if your `hooks.json` lacks it), then run the check. If you linked T3 Code, run `--fix` again as well.
+
+#### T3 Code
+
+T3 Code runs Antigravity with a private profile (`~/.t3/userdata/providers/antigravity/<id>/`) that shares your rules but not your hooks. Link your hooks into every profile (this shares your whole `hooks.json`, so every hook registered there becomes active in T3 Code as well):
+
+```bash
+python3 ~/.gemini/config/discipline_doctor.py --fix
+```
+
+Threads started afterwards pick it up. If a profile later lacks the links (for example after you add another Antigravity provider instance), the next session you start in the Antigravity CLI or app, or in a profile that is already linked, warns you. A session inside the unlinked profile cannot, because it loads no hooks: if T3 Code is the only way you run Antigravity, rerun the report after changing its providers.
+
+Side effect to know about: while a profile's `hooks.json` has entries, T3 Code stops offering that Antigravity instance for its own helper text generation (thread titles, commit messages), so choose another text generation model in T3 Code's settings if you rely on it (checked against T3 Code 0.1.13).
 
 ---
 
@@ -146,7 +179,7 @@ Add the `discipline-stop` entry from [`hooks/hooks.json`](./hooks/hooks.json) in
   # Re-enable:
   rm ~/.gemini/config/DISCIPLINE_HOOK_OFF
   ```
-- **Remove the Stop hook completely**: Remove the `discipline-stop` key from `~/.gemini/config/hooks.json` (or write `{}` if you have no other hooks).
+- **Remove the Stop hook completely**: Remove the `discipline-stop` and `discipline-doctor` keys from `~/.gemini/config/hooks.json` (or write `{}` if you have no other hooks). If you linked T3 Code, also delete the links in `~/.t3/userdata/providers/antigravity/*/config/`.
 - **Keep `AGENTS.md` lean**: If you use `/learn` or similar auto-memory features, periodically check that `AGENTS.md` has not silently grown past ~30 lines.
 
 ---
@@ -158,15 +191,17 @@ Add the `discipline-stop` entry from [`hooks/hooks.json`](./hooks/hooks.json) in
 ├── AGENTS.md                     # 23-line universal global ruleset
 ├── hooks/
 │   ├── discipline_stop.py        # Optional Antigravity Stop hook (stdlib only)
+│   ├── discipline_doctor.py      # Health check: session-start warning, report, T3 Code links
 │   └── hooks.json                # Hook registration snippet (portable relative path)
 ├── tests/
-│   └── test_discipline_stop.py   # 31 hermetic unit tests (real transcript schema + stdin/stdout entry point)
+│   ├── test_discipline_stop.py   # 32 hermetic unit tests (real transcript schema + stdin/stdout entry point)
+│   └── test_discipline_doctor.py # 18 hermetic unit tests (throwaway home, registered command as entry point)
 ├── README.md
 ├── README.zh.md
 └── LICENSE
 ```
 
-Run the Stop-hook unit test suite:
+Run the unit test suite:
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -192,10 +227,12 @@ python3 -m unittest discover -s tests -v
 - `hooks/discipline_stop.py` targets Antigravity's `hooks.json` and `transcript_full.jsonl` format; Claude Code / Codex users should use `AGENTS.md` alone or adapt the hook schema to their client.
 - The hook is purely structural and language-agnostic: it reads tool calls, not prose. Zero-read proposals and subjective quality claims are left to Hard Rules 1 and 5; regex checks for them misfired on honest refusals and everyday phrases.
 - Post-edit verification checks whether a shell command ran after the last code edit—it cannot judge command quality by itself (covered by Hard Rule 3 and independent review). Edits made through shell commands (`sed -i`, redirects, generators) are invisible to it.
-- Review is detected by name: a subagent counts only if its type or role contains "review" (the wording `AGENTS.md` asks for) and it was dispatched after the turn's first code edit.
+- Review is detected by name: a subagent counts only if its type or role contains "review" (the wording `AGENTS.md` asks for) and it was dispatched after the turn's first code edit. A T3 Code `delegate_task` with role `review` counts the same way.
 - Change size is edit volume, not a net diff: per file it is the last whole-file write plus the lines changed by later edits. Overwriting an existing file counts every line of the new content, and re-editing the same lines counts each pass.
 - It nudges once per turn, so work done after a nudge is not re-checked.
-- Waiting on `fullyIdle` follows Antigravity's documented `Stop` contract and has not been observed in a live session. A background task that never finishes (a server not started as a daemon) keeps the hook quiet for that turn.
+- While a subagent or background command is still running, Antigravity reports `fullyIdle: false` and the hook waits for the stop that follows (observed on Antigravity 1.5.23 in ACP mode, which T3 Code uses). A background task that never finishes (a server not started as a daemon) keeps the hook quiet for that turn.
+- The session-start check runs only where your hooks are loaded. It cannot warn from inside an unlinked T3 Code profile, or once `hooks.json` itself is lost or invalid; the manual report covers both.
+- The session-start warning is an `errorMessage` step: in ACP mode it reaches the user and not the model; the CLI's print mode (`-p`) records it in the transcript without printing it. The documented `metadata.user_markdown` form made the hook call fail on Antigravity 1.5.23, so it is not used.
 
 ## License
 

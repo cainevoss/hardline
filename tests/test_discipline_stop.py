@@ -408,7 +408,9 @@ class DisciplineStopTest(unittest.TestCase):
         r = self.run_hook([user("refactor"), agent(calls=four), *tail])
         self.assertOnlyChallenged(r)
         self.assertNudged(r, "what existing behavior could each change", "not verify first-hand",
-                          "failing or unexplained results", "besides the one it was tuned on", "Answer from the code and tool output")
+                          "failing or unexplained results", "besides the one it was tuned on",
+                          "did each fail on a known-bad output", "Answer from the code and tool output",
+                          "stands in what you delivered", "unmet or unverified, report `Incomplete`, not `Completed`.")
         # below the major threshold nothing is asked
         self.assertEqual(self.run_hook([user("refactor"), agent(calls=four[:3]), *tail]), {})
         # asked once: not again after the nudge, and not while background work is still running

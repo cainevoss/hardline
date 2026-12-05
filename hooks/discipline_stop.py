@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Antigravity Stop hook: lightweight deterministic discipline safety net.
+"""Antigravity Stop hook: lightweight deterministic discipline safety net. (pi/hardline/index.js feeds it pi sessions.)
 
 Runs when a main-agent turn goes idle (~20ms). Never blocks tools, never prompts
 interactively, and nudges at most once per turn (checked directly in
@@ -303,8 +303,10 @@ def evaluate(d):
             "This was major work, so challenge it once before you finish and put the answers in your report: what "
             "existing behavior could each change, made or proposed, break; which findings did you not verify "
             "first-hand; which failing or unexplained results did your tools print, and what was left unchecked; "
-            "which inputs was each fix confirmed on besides the one it was tuned on. Answer from the code and "
-            "tool output, then correct or retract whatever does not hold."
+            "which inputs was each fix confirmed on besides the one it was tuned on; which checks did you write or "
+            "change yourself, and did each fail on a known-bad output. Answer from the code and tool output, then "
+            "correct or retract whatever does not hold; if a failing result stands in what you delivered, or an "
+            "acceptance criterion is unmet or unverified, report `Incomplete`, not `Completed`."
         )
 
     if not findings:

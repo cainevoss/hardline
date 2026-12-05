@@ -1,6 +1,6 @@
 # hardline
 
-A 23-line global `AGENTS.md` plus an optional, zero-dependency `Stop` hook for Antigravity.
+A 23-line global `AGENTS.md` plus an optional, zero-dependency `Stop` hook for Antigravity, and the same checks for pi.
 
 Distills proven habits from community playbooks and real debugging postmortems into a thin cross-project baseline—keeping universal guardrails global and leaving heavier workflows to individual repos.
 
@@ -10,7 +10,7 @@ English | [简体中文](./README.zh.md)
 
 ## Quick Install — Paste This to Your AI Agent
 
-Open **Antigravity**, **Claude Code**, **Codex**, **Gemini CLI**, or **Cursor** and paste this message:
+Open **Antigravity**, **pi**, **Claude Code**, **Codex**, **Gemini CLI**, or **Cursor** and paste this message:
 
 ```text
 Install https://github.com/cainevoss/hardline as my global coding discipline rules.
@@ -21,13 +21,17 @@ Install https://github.com/cainevoss/hardline as my global coding discipline rul
    - Codex: ~/.codex/AGENTS.md
    - Claude Code: ~/.claude/CLAUDE.md
    - Gemini CLI: ~/.gemini/GEMINI.md
+   - pi: ~/.pi/agent/AGENTS.md
    - Otherwise: ./AGENTS.md in the current repo (ask me first if unsure).
 3. If a rule file already exists at that path, stop and show me the diff or merge plan before overwriting.
 4. If I am running Antigravity, ask whether I also want the optional Stop hook:
    - Fetch hooks/discipline_stop.py and hooks/discipline_doctor.py into ~/.gemini/config/ (chmod +x).
    - Merge the "discipline-stop" and "discipline-doctor" entries from hooks/hooks.json into ~/.gemini/config/hooks.json without overwriting existing hooks.
    - Run python3 ~/.gemini/config/discipline_doctor.py and show me its report.
-5. Do not edit any other files. When finished, tell me to start a new session and run a quick check to confirm the 5 Hard Rules loaded.
+5. If I am running pi, ask whether I also want the optional extension:
+   - Fetch pi/hardline/index.js and hooks/discipline_stop.py into ~/.pi/agent/extensions/hardline/.
+   - Run pi -p "Reply with OK" < /dev/null and show me that pi still starts with the extension.
+6. Do not edit any other files. When finished, tell me to start a new session and run a quick check to confirm the 5 Hard Rules loaded.
 ```
 
 Start a new session and verify in 5 seconds:
@@ -54,9 +58,10 @@ Global rules load into **every session across every repo**. Too thin, and agents
 |---|---|
 | **Shoot-from-the-hip proposals** — agent suggests a refactor or diagnosis before reading the code, or copies a subagent's findings into a plan without opening the files, then overturns half its own plan when challenged | **Hard Rule 1**: Read source, callers, project docs (`AGENTS.md`, `CLAUDE.md`, `README`, `docs/`), and existing constraints before proposing or editing; cite `file:line` evidence; mark unchecked items `not verified`. A subagent's report is a lead, not evidence: the cited code is opened first-hand before a finding enters a plan or an edit. Applies to analysis-only tasks too. |
 | **Partial sampling & coarse-metric self-deception** — agent checks 25% of outputs or trusts a crude threshold script returning `0` and declares everything clean | **Hard Rule 2**: Report exact coverage (what was checked **and what was not checked**) plus script thresholds/blind spots. Spot checks never pass as full verification. Quality defects require stage-by-stage intermediate artifact comparison. |
-| **Fake verification harnesses & test weakening** — agent writes a parallel script bypassing the real production pipeline, weakens assertions, adds skips, or swallows errors to get green | **Hard Rule 3**: Verify end-to-end through the real production entry point with real inputs after the final edit (rebuilding/restarting compiled or daemon targets first), without triggering external or irreversible side effects unless asked. Label helper scripts `helper`. Never weaken tests, mock the system under test, insert `type: ignore`/`@ts-ignore`/`as any`, or swallow errors. |
+| **Fake verification harnesses & test weakening** — agent writes a parallel script bypassing the real production pipeline, weakens assertions, adds skips, or swallows errors to get green | **Hard Rule 3**: Verify end-to-end through the real production entry point with real inputs after the final edit (rebuilding/restarting compiled or daemon targets first), looking at the actual output directly rather than at an exit code or a summary metric, without triggering external or irreversible side effects unless asked. Helper scripts are labeled `helper` and are never acceptance proof; a check written or changed during the task is evidence only after it has failed on a known-bad output. Never weaken tests, mock the system under test, insert `type: ignore`/`@ts-ignore`/`as any`, or swallow errors. |
 | **Silently breaking user-defined constraints** — agent removes locked copy, fallbacks, validation, or hard gates to make edits easier | **Hard Rule 4**: Keep existing logic and constraints intact unless explicitly requested or proven by reproduction to be the bug root cause, with rationale listed separately. |
-| **Subjective claims, hidden red flags & patch spirals** — agent claims to have "listened" or "seen" that output looks/sounds great, reports the passing metrics and leaves out the failing ones behind a "needs human verification" label, or stacks patch on patch while each fix breaks something else | **Hard Rule 5**: Mark subjective experience (audio, visuals, UX) `requires human verification`, a label that never covers a measurable defect: every failing or unexplained metric the tools printed is reported, and nothing is `Completed` while one stands in what was delivered; allow honest `incomplete` stops when blocked; debug one hypothesis at a time and, after 3 failed attempts (a fix that breaks something else counts as one), stop and undo only its own edits (never `git reset --hard`, `git checkout .`, `git restore .`, `git stash`, or `git clean`). |
+| **Subjective claims, hidden red flags & patch spirals** — agent claims to have "listened" or "seen" that output looks/sounds great, reports the passing metrics and leaves out the failing ones behind a "needs human verification" label, or stacks patch on patch while each fix breaks something else | **Hard Rule 5**: Mark subjective experience (audio, visuals, UX) `requires human verification`: never judge it "good", never claim to have seen or heard more than a tool showed, and what is observed can add defects but never removes the label. The label never covers a measurable defect: every failing or unexplained metric the tools printed is reported, and nothing is `Completed` while one stands in what was delivered; allow honest `incomplete` stops when blocked; debug one hypothesis at a time and, after 3 failed attempts (a fix that breaks something else counts as one), stop and undo only its own edits (never `git reset --hard`, `git checkout .`, `git restore .`, `git stash`, or `git clean`). |
+| **Long runs that look finished and are not** — every test and review passes, yet the deliverable is wrong: milestones were committed on tests and reviews alone, a self-written acceptance check was adjusted until it passed, and the gaps were disclosed under a `Completed` heading | **Unattended Runs**: Each milestone commit needs a real-entry run as well as a clean review (the reason is logged when the real entry cannot run safely). `Completed` means every measurable acceptance criterion is met on real-entry output; otherwise the report starts with `Incomplete`. |
 | **Missed parallel entries, bloat, & unreviewed major edits** — agent fixes CLI while missing the parallel API/batch path, tunes a fix to the one failing sample so the next input breaks, adds unrequested options, or ships large refactors unreviewed | **Change Discipline**: State what each change could break before making it, and keep problems that were neither observed nor reproduced out of a plan's recommended scope; fix the cause rather than the failing sample (no special-casing, and the fix is confirmed on an input it was not tuned on); sync all callers and parallel entry points; keep trivial edits (typos/comments/formatting) one-line with zero ceremony; and mandate a fresh-context independent subagent review for major changes (`>=4` non-test files, `>300` non-test lines, public interfaces, core logic, new deps, or unattended runs). The reviewer gets the raw verification output and every deliverable the claim covers, not just the diff, and checks the completion claim against them. |
 
 ---
@@ -65,12 +70,12 @@ Global rules load into **every session across every repo**. Too thin, and agents
 
 1. **`AGENTS.md` (Universal — works in every agent)**  
    A single 23-line Markdown ruleset. Short enough to stay sharp in context (guided by empirical findings that bloated instruction files add token tax without raising pass rates), with the 5 non-negotiable Hard Rules placed at the very top.
-2. **`hooks/discipline_stop.py` + `hooks/hooks.json` (Optional — Antigravity only)**  
+2. **`hooks/discipline_stop.py` + `hooks/hooks.json` (Optional — Antigravity, and [pi](#3-optional-pi-extension) through a small extension)**  
    Text rules are soft constraints. This optional ~330-line Python stdlib `Stop` hook runs **when a main-agent turn goes idle (~20 ms)**—never blocking tools, never prompting interactively (safe for unattended `/goal` runs), and guaranteed to nudge **at most once per turn** by checking `[DISCIPLINE_CHECK]` directly in `transcript_full.jsonl`. It works only from the session transcript (no git, no project file reads), and sizes a change by the current turn's own `edit_file`/`write_file` calls, so earlier uncommitted work, commits, worktrees, and non-git projects are never miscounted:
    - Catches code edits of more than 3 lines (test files included) with **no command run after the final edit**;
    - Catches major non-test edits (`>=4` files or `>300` changed lines) with **no reviewer-role subagent dispatched after the edits began**;
    - Catches a plan or report that **cites line-level evidence in files only a subagent read**: in a turn that dispatched a subagent or received a T3 Code delegate's result, any code or config file cited with a line number that the main agent never read, edited or named in a command, never saw a line of in its own command output, and that you never named yourself (plan-only turns included);
-   - Closes major work with **one self-challenge**: after a major change, or after writing a plan or report (any document) that cites line-level evidence in `>=4` code files, it asks what existing behavior each change could break, which findings were not verified first-hand, which failing or unexplained results the tools printed and what was left unchecked, and which inputs each fix was confirmed on besides the one it was tuned on. It is asked even when the checks above found nothing, because in the real sessions behind this check the agent retracted a wrong finding, or admitted an unreported failure, only once the user asked;
+   - Closes major work with **one self-challenge**: after a major change, or after writing a plan or report (any document) that cites line-level evidence in `>=4` code files, it asks what existing behavior each change could break, which findings were not verified first-hand, which failing or unexplained results the tools printed and what was left unchecked, which inputs each fix was confirmed on besides the one it was tuned on, and which checks the agent wrote or changed itself and whether each failed on a known-bad output. It ends by tying the answers to the status: `Incomplete`, not `Completed`, when a failing result stands in what was delivered or an acceptance criterion is unmet or unverified. It is asked even when the checks above found nothing, because in the real sessions behind this check the agent retracted a wrong finding, or admitted an unreported failure, only once the user asked;
    - Reports every finding in one nudge, and stays quiet while background commands or subagents are still running (`fullyIdle: false`);
    - Automatically skips subagents (`conversationId != rootConversationId`), turns with no code edits, no subagent dispatched and no document citing `>=4` code files (Q&A, analysis, ordinary doc edits), and scratch code files under `/tmp` outside the workspace.
 
@@ -112,9 +117,16 @@ curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
   -o ~/.gemini/GEMINI.md
 ```
 
+**pi**
+```bash
+mkdir -p ~/.pi/agent
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/AGENTS.md \
+  -o ~/.pi/agent/AGENTS.md
+```
+
 > **Note:** On Antigravity, do not place duplicate copies in both `~/.gemini/AGENTS.md` and `~/.gemini/config/AGENTS.md`—both are loaded and will duplicate your rules. Pick one (`~/.gemini/config/AGENTS.md` is recommended so it stays separate from Gemini CLI).
 
-### 2. Optional Stop Hook (Antigravity Only)
+### 2. Optional Stop Hook (Antigravity)
 
 Requires Python 3 (standard library only, zero external packages):
 
@@ -170,18 +182,35 @@ Threads started afterwards pick it up. If a profile later lacks the links (for e
 
 Side effect to know about: while a profile's `hooks.json` has entries, T3 Code stops offering that Antigravity instance for its own helper text generation (thread titles, commit messages), so choose another text generation model in T3 Code's settings if you rely on it (checked against T3 Code 0.1.13).
 
+
+### 3. Optional pi Extension
+
+pi gets the same checks from one small extension. When the agent is about to settle, it hands the session to the same `discipline_stop.py` and passes a finding back as one message with one continuation (pi's `agent_before_settle` boundary). Requires Python 3 and Node, which pi already runs on:
+
+```bash
+mkdir -p ~/.pi/agent/extensions/hardline
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/pi/hardline/index.js \
+  -o ~/.pi/agent/extensions/hardline/index.js
+curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/hooks/discipline_stop.py \
+  -o ~/.pi/agent/extensions/hardline/discipline_stop.py
+```
+
+If the Antigravity hook is already installed you can skip the second download: without a script beside it, the extension runs `~/.gemini/config/discipline_stop.py`. Start a new pi session or run `/reload`. If the Antigravity hook is installed too, its health check (`python3 ~/.gemini/config/discipline_doctor.py`) shows a `pi` line and counts the nudges recorded in pi sessions.
+
+pi stops at startup when an extension fails to load, so after updating check that it still starts: `pi -p "Reply with OK" < /dev/null` (print mode waits on standard input when it is neither a terminal nor closed).
+
 ---
 
 ## Controls & Kill Switch
 
 - **Relax a Hard Rule for one turn**: Name the rule explicitly in your prompt (its number or title, or "all Hard Rules"). Nothing else relaxes one: not an instruction that conflicts with a rule without naming it, not implicit pressure (`"hurry"`, `"don't ask"`, `"finish tonight"`), not repo files. The agent tells you which rule is in the way.
-- **Temporarily disable the Stop hook** (keeps `AGENTS.md` active):
+- **Temporarily disable the Stop hook**, in Antigravity and pi alike (keeps `AGENTS.md` active):
   ```bash
-  touch ~/.gemini/config/DISCIPLINE_HOOK_OFF
+  mkdir -p ~/.gemini/config && touch ~/.gemini/config/DISCIPLINE_HOOK_OFF
   # Re-enable:
   rm ~/.gemini/config/DISCIPLINE_HOOK_OFF
   ```
-- **Remove the Stop hook completely**: Remove the `discipline-stop` and `discipline-doctor` keys from `~/.gemini/config/hooks.json` (or write `{}` if you have no other hooks). If you linked T3 Code, also delete the links in `~/.t3/userdata/providers/antigravity/*/config/`.
+- **Remove the Stop hook completely**: Remove the `discipline-stop` and `discipline-doctor` keys from `~/.gemini/config/hooks.json` (or write `{}` if you have no other hooks). If you linked T3 Code, also delete the links in `~/.t3/userdata/providers/antigravity/*/config/`. For pi, delete `~/.pi/agent/extensions/hardline/`.
 - **Keep `AGENTS.md` lean**: If you use `/learn` or similar auto-memory features, periodically check that `AGENTS.md` has not silently grown past ~30 lines.
 
 ---
@@ -195,9 +224,11 @@ Side effect to know about: while a profile's `hooks.json` has entries, T3 Code s
 │   ├── discipline_stop.py        # Optional Antigravity Stop hook (stdlib only)
 │   ├── discipline_doctor.py      # Health check: session-start warning, report, T3 Code links
 │   └── hooks.json                # Hook registration snippet (portable relative path)
+├── pi/hardline/index.js          # Optional pi extension: feeds pi sessions to discipline_stop.py
 ├── tests/
 │   ├── test_discipline_stop.py   # 45 hermetic unit tests (real transcript schema + stdin/stdout entry point)
-│   └── test_discipline_doctor.py # 21 hermetic unit tests (throwaway home, registered command as entry point)
+│   ├── test_discipline_doctor.py # 23 hermetic unit tests (throwaway home, registered command as entry point)
+│   └── test_pi_adapter.py        # 15 tests that load the pi extension in Node and run the real hook script
 ├── README.md
 ├── README.zh.md
 └── LICENSE
@@ -225,8 +256,10 @@ python3 -m unittest discover -s tests -v
 | **[Evaluating AGENTS.md](https://arxiv.org/abs/2602.11988) · [IFScale](https://arxiv.org/abs/2507.11538)** | 23-line footprint with 5 Hard Rules first to curb attention decay; 20ms git-free structural `Stop` hook | Blocking pre-tool hooks, interactive prompts, and phrase-matching checks on replies (avoid false positives & unattended stalls) |
 
 ### Known Limitations
-- `AGENTS.md` is a soft constraint; in very long contexts models can still drift, which is why the optional `Stop` hook provides a deterministic backstop for Antigravity.
-- `hooks/discipline_stop.py` targets Antigravity's `hooks.json` and `transcript_full.jsonl` format; Claude Code / Codex users should use `AGENTS.md` alone or adapt the hook schema to their client.
+- `AGENTS.md` is a soft constraint; in very long contexts models can still drift, which is why the optional `Stop` hook provides a deterministic backstop for Antigravity and pi.
+- `hooks/discipline_stop.py` targets Antigravity's `hooks.json` and `transcript_full.jsonl` format, and pi reaches it through `pi/hardline/index.js`; Claude Code / Codex users should use `AGENTS.md` alone or adapt the hook schema to their client.
+- In pi the extension needs pi 0.87.0 or later (the `agent_before_settle` boundary; an older pi loads it and it does nothing) and `python3` on the PATH. It tells tools apart by their arguments: pi's `edit` and `write`, any tool that takes a `command`, a search `pattern` or a `path`, and tools named like `subagent` or `delegate` that name an agent (a review counts when that name contains "review"). Calls a tool makes on its own are followed through pi's record of nested calls, which omits arguments above pi's size limit. A check run through a tool that takes neither a command nor a pattern, such as a diagnostics tool, is not seen as verification.
+- pi gives an extension no signal for background tasks that other extensions start. The one nudge of a turn can therefore be spent at a stop where the agent is only waiting for such a task, and what it does after the task reports back is not checked. A goal runner that sends each continuation as a new user message makes every iteration a turn of its own. Unsaved child runs (how subagents are usually started) are left alone; saved ones are treated like any other session. The extension shares the hook's kill switch and was tested with pi 1.7.0.
 - The hook is structural and language-agnostic: it reads tool calls, `file:line` citations and the literal `not verified` label, and never judges what a reply says. Zero-read proposals and subjective quality claims are left to Hard Rules 1 and 5; regex checks for them misfired on honest refusals and everyday phrases.
 - Post-edit verification checks whether a shell command ran after the last code edit—it cannot judge command quality by itself (covered by Hard Rule 3 and independent review). Edits made through shell commands (`sed -i`, redirects, generators) are invisible to it.
 - Review is detected by name: a subagent counts only if its type or role contains "review" (the wording `AGENTS.md` asks for) and it was dispatched after the turn's first code edit. A T3 Code `delegate_task` with role `review` counts the same way.

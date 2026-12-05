@@ -56,6 +56,8 @@ class DoctorTest(unittest.TestCase):
             T3_PROFILES=os.path.join(self.t3, "*", "config"),
             TRANSCRIPTS={"Antigravity CLI": os.path.join(self.home, ".gemini", "antigravity-cli", "brain"),
                          "T3 Code": os.path.join(self.t3, "*", "antigravity-acp", "brain")},
+            PI_EXTENSION=os.path.join(self.home, ".pi", "agent", "extensions", "hardline"),
+            PI_SESSIONS=os.path.join(self.home, ".pi", "agent", "sessions"),
         )
         for key, value in fake.items():  # point the module at the throwaway home
             self.addCleanup(setattr, dd, key, getattr(dd, key))
@@ -368,6 +370,53 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual(rows["Antigravity CLI"], [1, 2, 3, [3, 2, 1, 1]])
         self.assertEqual(rows["T3 Code"], [0, 0, 0, [0, 0, 0, 0]])
         self.assertIn("sessions    1  turns     2  nudges    3  (verification 3, review 2, second-hand 1, self-challenge 1)", self.report()[1])
+
+    # ---- pi ----
+
+    def test_pi_is_reported_only_where_it_is_set_up(self):
+        self.assertNotIn("pi:\n", self.report()[1])
+        os.makedirs(os.path.join(self.home, ".pi", "agent"))
+        code, text = self.report()
+        self.assertEqual(code, 0)   # not having the extension is a choice, not a fault
+        self.assertIn("pi:\n  [--] extension not installed", text)
+        write(os.path.join(dd.PI_EXTENSION, "index.js"), "module.exports = () => {};\n")
+        code, text = self.report()
+        self.assertEqual(code, 0)
+        self.assertIn("pi:\n  [ok] extension in place", text)   # it runs the script installed for Antigravity
+        shared = os.path.join(self.config, "discipline_stop.py")
+        hook = read(shared)
+        os.remove(shared)
+        with mock.patch.object(dd, "install_problems", return_value=[]), mock.patch.object(dd, "self_test", return_value=(True, "ok")):
+            code, text = self.report()   # nothing else is reported, so this exit code is the pi check's own
+        self.assertEqual(code, 1)
+        self.assertIn("  [!!] extension has no discipline_stop.py to run", text)
+        write(os.path.join(dd.PI_EXTENSION, "discipline_stop.py"), hook)   # ...or one of its own
+        self.assertIn("pi:\n  [ok] extension in place", self.report()[1])
+        # both present: the one beside the extension wins, so a stale copy there is pointed out
+        write(shared, hook)
+        self.assertIn("pi:\n  [ok] extension in place", self.report()[1])
+        write(os.path.join(dd.PI_EXTENSION, "discipline_stop.py"), hook + "# an older copy\n")
+        code, text = self.report()
+        self.assertEqual(code, 0)
+        self.assertIn("pi:\n  [--] extension in place, but its own discipline_stop.py differs from the one in", text)
+
+    def test_pi_nudges_are_counted_from_its_session_files(self):
+        def session(name, entries, age_days=0):
+            path = os.path.join(dd.PI_SESSIONS, "--work-proj--", name + ".jsonl")
+            write(path, "".join(json.dumps(e) + "\n" for e in [{"type": "session", "version": 3, "id": name, "cwd": "/work/proj"}] + entries))
+            os.utime(path, (time.time() - age_days * 86400,) * 2)
+        user = {"type": "message", "id": "u", "parentId": None, "message": {"role": "user", "content": [{"type": "text", "text": "x"}]}}
+        reply = {"type": "message", "id": "a", "parentId": "u", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": 'the hook says [DISCIPLINE_CHECK]; an entry has "role": "user"'}]}}
+        nudge = {"type": "custom_message", "customType": "hardline", "display": True, "content": self.stop_hook_nudge()}
+        other = {"type": "custom_message", "customType": "background-task-notification", "display": True, "content": "[DISCIPLINE_CHECK] quoted"}
+        session("now", [user, reply, nudge, other, user, reply])
+        session("long-ago", [user, nudge], age_days=dd.REPORT_DAYS + 1)
+        session("empty", [])
+        write(os.path.join(dd.PI_SESSIONS, "--work-proj--", "damaged.jsonl"), "not json\n[1]\n")
+        self.assertEqual(dd.pi_nudge_report(), ("pi", 1, 2, 1, [1, 1, 1, 1]))
+        self.assertIn("  pi               sessions    1  turns     2  nudges    1  (verification 1, review 1, second-hand 1, self-challenge 1)",
+                      self.report()[1])
 
     def test_help_and_unknown_flags_print_usage_instead_of_running(self):
         self.profile()

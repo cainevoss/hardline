@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""hardline doctor: is the Stop hook mounted wherever your Antigravity sessions run?
+"""hardline doctor: is the Stop hook mounted wherever your Antigravity sessions run, and in pi?
 
-  python3 discipline_doctor.py          report: install, T3 Code profiles, nudges recorded so far
+  python3 discipline_doctor.py          report: install, T3 Code profiles, pi, nudges recorded so far
   python3 discipline_doctor.py --fix    also create the T3 Code links that are missing
 
 Registered as a SessionStart hook (--hook) it stays silent while everything is in place.
@@ -30,6 +30,9 @@ TRANSCRIPTS = {
     "Antigravity app": "~/.gemini/antigravity/brain",
     "T3 Code": "~/.t3/userdata/providers/antigravity/*/antigravity-acp/brain",
 }
+# pi asks the same Stop hook script through the extension in pi/hardline
+PI_EXTENSION = os.path.expanduser("~/.pi/agent/extensions/hardline")
+PI_SESSIONS = os.path.expanduser("~/.pi/agent/sessions")
 
 
 def read_hooks():
@@ -255,6 +258,52 @@ def nudge_report():
     return rows
 
 
+def pi_state():
+    """(mark, text) for the pi extension, or None where pi is not set up."""
+    if not os.path.isdir(os.path.dirname(os.path.dirname(PI_EXTENSION))):
+        return None
+    if not os.path.exists(os.path.join(PI_EXTENSION, "index.js")):
+        return "--", "extension not installed (see the README to add it)"
+    own, shared = (os.path.join(d, STOP_HOOK) for d in (PI_EXTENSION, CONFIG_DIR))
+    if not os.path.exists(own) and not os.path.exists(shared):
+        return "!!", f"extension has no {STOP_HOOK} to run"
+    try:  # the extension prefers the script beside it, so an old copy there would hide updates to the shared one
+        with open(own, "rb") as a, open(shared, "rb") as b:
+            if a.read() != b.read():
+                return "--", f"extension in place, but its own {STOP_HOOK} differs from the one in {CONFIG_DIR}"
+    except OSError:
+        pass
+    return "ok", "extension in place"
+
+
+def pi_nudge_report():
+    """The same counts as nudge_report, from pi's session files, where a nudge is a `hardline` custom message."""
+    cut, sessions, turns, nudges, kinds = time.time() - REPORT_DAYS * 86400, 0, 0, 0, [0] * len(NUDGE_KINDS)
+    for path in glob.glob(os.path.join(PI_SESSIONS, "*", "*.jsonl")):
+        t = 0
+        try:
+            if os.path.getmtime(path) < cut:
+                continue
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(entry, dict):
+                        continue
+                    message = entry.get("message")
+                    if entry.get("type") == "message" and isinstance(message, dict) and message.get("role") == "user":
+                        t += 1
+                    elif entry.get("type") == "custom_message" and entry.get("customType") == "hardline":
+                        text = str(entry.get("content"))
+                        nudges, kinds = nudges + 1, [count + (marker in text) for count, (_, marker) in zip(kinds, NUDGE_KINDS)]
+        except OSError:
+            continue
+        sessions, turns = sessions + bool(t), turns + t
+    return "pi", sessions, turns, nudges, kinds
+
+
 def hook_main():
     """SessionStart: say nothing when healthy, otherwise show the user one line the model never reads.
 
@@ -311,8 +360,12 @@ def main(argv):
                 print(f"  [--] {profile_name(d)}: has its own {name}, left alone")
         if all(state == "ok" for _, state in mine):
             print(f"  [ok] {profile_name(d)}: shares {', '.join(name for name, _ in mine)}")
+    pi = pi_state()
+    if pi:
+        problems += [f"pi: {pi[1]}"] if pi[0] == "!!" else []
+        print(f"pi:\n  [{pi[0]}] {pi[1]}")
     print(f"Nudges recorded in sessions active in the last {REPORT_DAYS} days:")
-    for label, sessions, turns, nudges, kinds in nudge_report():
+    for label, sessions, turns, nudges, kinds in nudge_report() + ([pi_nudge_report()] if pi else []):
         found = ", ".join(f"{name} {count}" for (name, _), count in zip(NUDGE_KINDS, kinds))
         print(f"  {label:16s} sessions {sessions:4d}  turns {turns:5d}  nudges {nudges:4d}  ({found})")
     return 1 if problems else 0

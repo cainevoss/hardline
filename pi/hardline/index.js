@@ -48,8 +48,10 @@ function toolCall(name, input, failed) {
     return named.length ? { name: "invoke_subagent", args: { TypeName: named.join(" "), Role: "" } } : { name, args: a };
   }
   if (typeof a.command === "string") return { name: "run_command", args: { CommandLine: a.command } };
-  // a search tool: its hits are first-hand, exactly like grep run in a shell
-  if (typeof a.pattern === "string") return { name: "run_command", args: { CommandLine: `${name} ${a.pattern} ${a.path || ""}` } };
+  // a look-up, by search pattern or by a script that calls other tools: what it prints is first-hand, but it is not a
+  // run of anything, so unlike a command it does not count as verification (the calls a script makes are followed one by one)
+  const asked = typeof a.pattern === "string" ? a.pattern : typeof a.code === "string" ? a.code : null;
+  if (asked !== null) return { name: "grep_search", args: { Query: asked, SearchPath: typeof a.path === "string" ? a.path : "" } };
   if (typeof a.path === "string") return { name: "read_file", args: { Path: a.path } };
   return { name, args: a };
 }

@@ -226,7 +226,7 @@ curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/hooks/disci
 │   └── hooks.json                # 钩子配置（使用相对路径，零硬编码）
 ├── pi/hardline/index.js          # 可选的 pi 扩展：把 pi 会话交给 discipline_stop.py
 ├── tests/
-│   ├── test_discipline_stop.py   # 45 项钩子单元测试（真实 transcript 格式 + stdin/stdout 入口）
+│   ├── test_discipline_stop.py   # 46 项钩子单元测试（真实 transcript 格式 + stdin/stdout 入口）
 │   ├── test_discipline_doctor.py # 23 项体检单元测试（临时 home 目录，以注册的命令为入口）
 │   └── test_pi_adapter.py        # 15 项测试：在 Node 里加载 pi 扩展并运行真实钩子脚本
 ├── README.md                     # 英文说明文档
@@ -258,7 +258,7 @@ python3 -m unittest discover -s tests -v
 ### 已知边界
 - `AGENTS.md` 属于软约束，在超长上下文中模型仍可能偶发走神，因此 Antigravity 和 pi 用户建议配合可选的钩子兜底。
 - `hooks/discipline_stop.py` 依赖 Antigravity 的 `hooks.json` 与 `transcript_full.jsonl` 协议，`pi` 通过 `pi/hardline/index.js` 接入；Claude Code / Codex 用户直接使用 `AGENTS.md` 即可，如需钩子需按各自客户端格式适配。
-- 在 `pi` 里，扩展需要 `pi` 0.87.0 或更新版本（用到 `agent_before_settle` 边界；更老的版本能加载它，但它什么都不做），并且 PATH 里要有 `python3`。它按参数而不是名字区分工具：`pi` 自带的 `edit` 和 `write`、任何带 `command`、搜索 `pattern` 或 `path` 参数的工具，以及名字像 `subagent` / `delegate` 并且点名了代理的工具（代理名里含 "review" 才算审查）。一个工具自己发起的调用，通过 `pi` 的嵌套调用记录跟进，但超过 `pi` 大小上限的参数不在记录里。通过既不带命令也不带搜索模式的工具做的检查（比如诊断类工具），不会被当成验证。
+- 在 `pi` 里，扩展需要 `pi` 0.87.0 或更新版本（用到 `agent_before_settle` 边界；更老的版本能加载它，但它什么都不做），并且 PATH 里要有 `python3`。它按参数而不是名字区分工具：`pi` 自带的 `edit` 和 `write` 算改动；带 `command` 的工具算运行，可以算作验证；带搜索 `pattern` 或脚本（`code`）的工具算查看，它的输出算亲手看到的证据，但它本身不算验证；带 `path` 的工具算打开了那个文件；名字像 `subagent` / `delegate` 并且点名了代理的工具算委派（代理名里含 "review" 才算审查）。脚本自己发起的调用，通过 `pi` 的嵌套调用记录逐个跟进，但记录里没有它们的输出，超过 `pi` 大小上限的参数也不在里面。通过不属于以上任何一类的工具做的检查（比如诊断类工具），不会被当成验证。
 - 别的扩展启动的后台任务，`pi` 不给扩展任何信号。所以每轮唯一的一次提醒，可能花在代理只是在等后台任务的那次停顿上，任务回报之后它做的事不再检查。把每次续跑都当作新用户消息送入的目标循环扩展，会让每一轮迭代各算一轮。没有保存会话的子进程（子代理通常这样启动）不介入；保存了会话的按普通会话对待。它和钩子共用一键开关，已在 `pi` 1.7.0 上测试。
 - 钩子只做结构化检查，与对话语言无关：它看的是工具调用、`file:line` 形式的引用和 `not verified` 这个固定标签，不判断回复说了什么。「0 读文件出方案」和「主观听感断言」交给红线 1 与红线 5 约束；用正则抓这两类会误伤正常的拒绝和日常用语。
 - 「改完代码漏验证」检查只验证最后一次编辑后是否执行过命令，无法替代模型核查命令质量（由红线 3 与独立审查兜底）。通过 shell 命令做的修改（`sed -i`、重定向、代码生成器）它看不到。

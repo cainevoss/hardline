@@ -126,6 +126,7 @@ class PiAdapterTest(unittest.TestCase):
             ("bg_run", {"command": "npm test", "name": "tests"}),
             ("grep", {"pattern": "retries", "path": "src"}),
             ("find", {"pattern": "*.py"}),
+            ("codemode", {"code": "await tools.bash({ command: 'pytest -q' })"}),
             ("read_symbol", {"path": "src/quota.py", "symbol": "limit"}),
             ("subagent", {"agent": "reviewer", "task": "inspect the diff"}),
             ("subagent", {"tasks": [{"agent": "scout", "task": "a"}, {"agent": "reviewer", "task": "b"}]}),
@@ -147,8 +148,10 @@ class PiAdapterTest(unittest.TestCase):
             {"name": "read_file", "args": {"Path": "c.py"}},
             {"name": "run_command", "args": {"CommandLine": "pytest -q"}},
             {"name": "run_command", "args": {"CommandLine": "npm test"}},
-            {"name": "run_command", "args": {"CommandLine": "grep retries src"}},
-            {"name": "run_command", "args": {"CommandLine": "find *.py "}},
+            # look-ups: what they print is first-hand, but they are not runs
+            {"name": "grep_search", "args": {"Query": "retries", "SearchPath": "src"}},
+            {"name": "grep_search", "args": {"Query": "*.py", "SearchPath": ""}},
+            {"name": "grep_search", "args": {"Query": "await tools.bash({ command: 'pytest -q' })", "SearchPath": ""}},
             {"name": "read_file", "args": {"Path": "src/quota.py"}},
             {"name": "invoke_subagent", "args": {"TypeName": "reviewer", "Role": ""}},
             {"name": "invoke_subagent", "args": {"TypeName": "scout reviewer", "Role": ""}},
@@ -176,11 +179,15 @@ class PiAdapterTest(unittest.TestCase):
                   ("bash", {"command": "pytest -q"}, "ok")]
         entries = [user("update"), assistant(calls=[script]), result("s", "codemode", "script output", nested=nested), assistant("Done.")]
         steps = self.steps(entries)
-        self.assertEqual([c["name"] for c in steps[1]["tool_calls"]], ["codemode", "edit_file", "run_command"])  # the failed edit is gone
+        self.assertEqual([c["name"] for c in steps[1]["tool_calls"]], ["grep_search", "edit_file", "run_command"])  # the failed edit is gone
         self.assertEqual([s["content"] for s in steps[2:5]], ["script output", "", ""])
         self.assertIsNone(self.settle(entries))  # edited and then tested, both inside the script
         untested = [user("update"), assistant(calls=[script]), result("s", "codemode", "script output", nested=nested[:1]), assistant("Done.")]
         self.assertNudged(self.settle(untested), "No verification command")
+        # a script that runs no command is not a verification of an edit made before it
+        looked = [user("update"), assistant(calls=[self.edit("e", "a.py")]), result("e", "edit"),
+                  assistant(calls=[script]), result("s", "codemode", "a.py: 8 lines", nested=[("read", {"path": self.p("a.py")}, "ok")]), assistant("Done.")]
+        self.assertNudged(self.settle(looked), "No verification command")
 
     def test_other_entries_and_plain_text_content_are_handled(self):
         entries = [{"type": "session", "version": 3, "id": "s", "cwd": "/x"}, {"type": "model_change", "provider": "p", "modelId": "m"},
@@ -232,6 +239,10 @@ class PiAdapterTest(unittest.TestCase):
                     assistant(calls=[("c2", "bash", {"command": "pytest -q"})]), result("c2", "bash", "1 passed"), assistant("Done.")]
         self.assertIsNone(self.settle(verified))
         self.assertIsNone(self.settle([user("what does a.py do?"), assistant("It adds numbers.")]))
+        # searching after the edit runs nothing, so it verifies nothing
+        searched_only = verified[:3] + [assistant(calls=[("c2", "ffgrep", {"pattern": "def ", "path": "."})]),
+                                        result("c2", "ffgrep", "a.py:1: def add(a, b):"), assistant("Looks right.")]
+        self.assertNudged(self.settle(searched_only), "No verification command")
         # a command run through an extension's tool counts like one run through bash
         through_extension = verified[:3] + [assistant(calls=[("c2", "bg_run", {"command": "npm test", "name": "t"})]),
                                             result("c2", "bg_run", "started"), assistant("Running.")]
@@ -269,6 +280,10 @@ class PiAdapterTest(unittest.TestCase):
         self.assertIsNone(self.settle(turn(*searched)))
         elsewhere = [assistant(calls=[("g", "grep", {"pattern": "retries", "path": "."})]), result("g", "grep", "src/other.py:3: retries = 1")]
         self.assertNudged(self.settle(turn(*elsewhere)), "(quota.py)")
+        pointed = [assistant(calls=[("g", "grep", {"pattern": "x", "path": "src/quota.py"})]), result("g", "grep", "no matches")]
+        self.assertIsNone(self.settle(turn(*pointed)))  # pointed at the file by name, like a command naming it
+        printed = [assistant(calls=[("s2", "codemode", {"code": "print(search())"})]), result("s2", "codemode", "src/quota.py:12: retries = 5")]
+        self.assertIsNone(self.settle(turn(*printed)))  # a script's own output is first-hand as well
         # listing or managing agents delegates nothing
         listing = [user("audit"), assistant(calls=[("s", "subagent", {"action": "list"})]), result("s", "subagent", "scout, reviewer"),
                    assistant("See `quota.py:12`.")]

@@ -30,6 +30,9 @@ CODE_TXT_RE = re.compile(
 )
 TEST_PATH_RE = re.compile(r"(^|/)tests?/|(\.|_)test\.|(^|/)test_[^/]+\.py$|\.lock$|[.-]lock\.json$", re.I)
 REVIEWER_RE = re.compile(r"(?<![A-Za-z])review", re.I)  # "reviewer", not "preview"
+# A look-up: what it prints is first-hand like a command's output, but it runs nothing, so it verifies nothing.
+# The search tool of the older tool family; the pi extension maps search and script tools to it.
+LOOKUP_TOOL = "grep_search"
 # A code or config file cited with a line number: src/x.py:34, x.py#L10, also inside markdown links.
 # A match can only start where a path starts, which keeps one very long line linear to scan.
 CITE_RE = re.compile(
@@ -163,7 +166,7 @@ def parse_current_turn(transcript_path, artifact_dir, cwd, workspaces):
             if in_turn and NUDGE_TAG in str(s.get("content", "")):
                 already_nudged = True
         elif kind == "GENERIC":  # tool results follow their calls in order
-            if pending and pending.pop(0) == "run_command":
+            if pending and pending.pop(0) in ("run_command", LOOKUP_TOOL):
                 outputs.append(str(s.get("content", "")))
         elif kind == "PLANNER_RESPONSE":
             calls = [tc for tc in s.get("tool_calls") or [] if isinstance(tc, dict)]
@@ -180,6 +183,8 @@ def parse_current_turn(transcript_path, artifact_dir, cwd, workspaces):
                     commands.append(str(args.get("CommandLine", "")))
                     if in_turn:
                         cmds.append(seq)
+                elif name == LOOKUP_TOOL:  # what it was asked for counts as named, like the text of a command
+                    commands.append(" ".join(str(v) for v in args.values()))
                 elif name == "read_file":
                     opened.add(os.path.basename(extract_path(args)))
                 elif name == "invoke_subagent" or (isinstance(name, str) and name.endswith("delegate_task")):

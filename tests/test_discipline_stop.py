@@ -323,6 +323,18 @@ class DisciplineStopTest(unittest.TestCase):
         self.assertEqual(self.audit(two, output("nothing here"), output("src/orders/quota.py:12: retries = 5")), {})
         self.assertNudged(self.audit(two, output("see src/orders/quota.py:12"), output("no matches")), "(quota.py)")
 
+    def test_a_look_up_is_first_hand_but_not_a_verification(self):
+        search = ("grep_search", {"Query": "retries", "SearchPath": "src"})
+        # after an edit, searching runs nothing
+        steps = [user("fix"), agent(calls=[edit(self.p("a.py"))]), tool_result(), agent(calls=[search]), output("a.py:1: x"), agent("Fixed.")]
+        self.assertNudged(self.run_hook(steps), "No verification command")
+        self.assertEqual(self.run_hook(steps[:-1] + [agent(calls=[cmd()]), tool_result(), agent("Fixed.")]), {})
+        # ...but what it showed is first-hand, and so is a file it was pointed at
+        self.assertEqual(self.audit(agent(calls=[search]), output("src/orders/quota.py:12: retries = 5")), {})
+        self.assertNudged(self.audit(agent(calls=[search]), output("src/other.py:3: retries = 1")), "(quota.py)")
+        pointed = ("grep_search", {"Query": "x", "SearchPath": "src/orders/quota.py"})
+        self.assertEqual(self.audit(agent(calls=[pointed]), output("no matches")), {})
+
     def test_first_hand_contact_in_an_earlier_turn_counts(self):
         def session(*earlier):
             return self.run_hook([*earlier, user("audit"), agent(calls=[subagent("Auditor", "research")]), tool_result(),

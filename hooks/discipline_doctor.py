@@ -11,12 +11,16 @@ a one-line warning. It can only speak in sessions that load your hooks: a sessio
 an unlinked T3 Code profile has none and stays silent, so run the report yourself after
 changing your T3 Code setup. Nothing is ever changed unless you pass --fix.
 """
-import glob, json, os, shlex, sys, time
+import glob, json, os, re, shlex, sys, time
 
 CONFIG_DIR = os.path.expanduser("~/.gemini/config")
 OFF_FILE = os.path.join(CONFIG_DIR, "DISCIPLINE_HOOK_OFF")
 STOP_HOOK = "discipline_stop.py"
 NUDGE_TAG = "[DISCIPLINE_CHECK]"
+# What the Stop hook takes for its own nudge: not a relayed report (a subagent's, or a background task's result) that
+# quotes the tag without the hook's framing. The same test as in discipline_stop.py, which this script does not import.
+NUDGE_FRAME = "Stop hook blocked termination: " + NUDGE_TAG
+RELAYED_RE = re.compile(r"<SYSTEM_MESSAGE>\s*\[Message\] ")
 # What the Stop hook can say, and a phrase of each message, for the breakdown in the report
 NUDGE_KINDS = (("verification", "No verification command"), ("review", "major threshold"),
                ("second-hand", "not opened yourself"), ("self-challenge", "challenge it once"))
@@ -232,6 +236,15 @@ def self_test():
                                                r.stderr.decode("utf-8", "replace").strip()[-120:])
 
 
+def is_nudge(line):
+    """Whether a recorded SYSTEM_MESSAGE step carrying the tag is the hook's own nudge; one that cannot be read counts."""
+    try:
+        text = str(json.loads(line).get("content", ""))
+    except (ValueError, AttributeError):
+        return True
+    return NUDGE_FRAME in text or not RELAYED_RE.search(text)
+
+
 def nudge_report():
     """Per product: sessions touched in the window, their user turns, and the nudges recorded in them."""
     cut, rows = time.time() - REPORT_DAYS * 86400, []
@@ -248,7 +261,7 @@ def nudge_report():
                         head = line[:200].replace('": "', '":"')
                         if '"type":"USER_INPUT"' in head:
                             t += 1
-                        elif '"type":"SYSTEM_MESSAGE"' in head and NUDGE_TAG in line:
+                        elif '"type":"SYSTEM_MESSAGE"' in head and NUDGE_TAG in line and is_nudge(line):
                             n, k = n + 1, [count + (marker in line) for count, (_, marker) in zip(k, NUDGE_KINDS)]
             except OSError:
                 continue

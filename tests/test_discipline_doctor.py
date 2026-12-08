@@ -362,7 +362,11 @@ class DoctorTest(unittest.TestCase):
         everything = dict(nudge, content="Stop hook blocked termination: " + self.stop_hook_nudge())
         for number in "1234":
             self.assertIn(f"({number}) ", everything["content"])
-        transcript("root", [user, quoted, nudge, user, both, everything])
+        # a subagent's report that quotes the tag is not a nudge, as the hook itself decides (seen in a live session)
+        relayed = dict(nudge, content="The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n"
+                       "[Message] timestamp=2026-01-01T00:00:00Z sender=s1 content=Around [DISCIPLINE_CHECK] nudges: "
+                       "No verification command...\n</SYSTEM_MESSAGE>")
+        transcript("root", [user, quoted, nudge, user, both, relayed, everything])
         transcript("subagent", [dict(nudge, content="[Message] from parent"), quoted])
         transcript("long-ago", [user, nudge], age_days=dd.REPORT_DAYS + 1)
         rows = {label: rest for label, *rest in dd.nudge_report()}

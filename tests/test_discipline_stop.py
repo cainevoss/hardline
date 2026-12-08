@@ -77,7 +77,7 @@ def read(path):
 
 
 def report(text):
-    """A subagent's report arriving in the main conversation (the hook never reads it; it is here for realism)."""
+    """A subagent's report arriving in the main conversation, in the relayed shape the hook tells apart from its nudge."""
     return {"type": "SYSTEM_MESSAGE", "source": "SYSTEM", "status": "DONE", "content": (
         "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n"
         "[Message] timestamp=2026-01-01T00:00:00Z sender=00000000-0000-4000-8000-000000000001 "
@@ -448,6 +448,29 @@ class DisciplineStopTest(unittest.TestCase):
         routine = [agent(calls=[edit(self.p("a.py"))]), agent(calls=[cmd()]), tool_result()]
         self.assertOnlyChallenged(self.run_hook(self.plan_turn(plan, extra=routine)))
 
+    def test_a_plan_is_asked_what_it_rests_on_and_about_fixes_only_where_made(self):
+        plan = "\n".join(f"Step {i}: change `{n}:{i}`." for i, n in enumerate(("a.py", "b.py", "c.py", "d.py"), 1))
+        r = self.run_hook(self.plan_turn(plan))
+        self.assertOnlyChallenged(r)
+        self.assertNudged(r, "This was major work, so " + CHALLENGE, "which reading of the request and which assumptions",
+                          "what existing behavior could each change", "not verify first-hand", "failing or unexplained results",
+                          "which checks did you write or change yourself, for a fix or for a finding",
+                          "for fixes made or reported as done", "`Not applicable` where a question has nothing to apply to",
+                          "keep `not verified` for what applies but was not checked",
+                          "unmet or unverified, report `Incomplete`, not `Completed`.")
+        self.assertNotIn("which inputs was each fix confirmed on", r["reason"])
+        # a routine change made beside the plan does not make it major: the plan is still asked what it rests on
+        routine = [agent(calls=[edit(self.p("a.py"))]), agent(calls=[cmd()]), tool_result()]
+        self.assertIn("which reading of the request", self.run_hook(self.plan_turn(plan, extra=routine))["reason"])
+        # a major change made alongside the plan keeps every question about its fixes, and only those
+        four = [edit(self.p(n)) for n in ("a.py", "b.py", "c.py", "d.py")]
+        done = [agent(calls=four), agent(calls=[cmd()]), agent(calls=[subagent("Independent Code Reviewer")])]
+        major = self.run_hook(self.plan_turn(plan, extra=done))
+        self.assertOnlyChallenged(major)
+        self.assertIn("which inputs was each fix confirmed on besides the one it was tuned on", major["reason"])
+        for asked_of_a_plan in ("which reading of the request", "for a fix or for a finding", "Not applicable"):
+            self.assertNotIn(asked_of_a_plan, major["reason"])
+
     def test_one_very_long_line_does_not_slow_the_hook_down(self):
         blob = "%2F" * 30000 + " " + "ab/" * 30000  # 180 KB on one line, as in an encoded URL or a minified file
         started = time.time()
@@ -471,6 +494,13 @@ class DisciplineStopTest(unittest.TestCase):
         steps = [user("update the hook"), agent(calls=[edit(self.p("a.py"))]),
                  dict(tool_result(), content=quoted), agent(quoted)]
         self.assertNudged(self.run_hook(steps), "No verification command")
+        # nor is a subagent's report or a background task's result that quotes the tag (seen in a live session)
+        relayed = steps[:2] + [report("Around `[DISCIPLINE_CHECK]` Stop nudges the cache-read share held."), agent("Updated.")]
+        self.assertNudged(self.run_hook(relayed), "No verification command")
+        # a relayed message carrying the hook's own words still counts, so a nudge is never repeated
+        echoed = steps[:2] + [report("Stop hook blocked termination: [DISCIPLINE_CHECK] No verification command..."),
+                              agent("Updated.")]
+        self.assertEqual(self.run_hook(echoed), {})
 
     def test_a_new_user_turn_is_judged_on_its_own(self):
         steps = [user("update"), agent(calls=[edit(self.p("a.py"))]), agent("Updated."), nudge(), agent("Noted."),

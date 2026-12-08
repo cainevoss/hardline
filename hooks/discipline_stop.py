@@ -47,6 +47,8 @@ CHUNK_KEYS, WRITE_KEYS = ("Edits", "ReplacementChunks"), ("Content", "CodeConten
 TMP_ROOTS = ("/tmp", "/private/tmp")
 MAJOR_FILES, MAJOR_LINES, TRIVIAL_LINES = 4, 300, 3
 NUDGE_TAG = "[DISCIPLINE_CHECK]"
+NUDGE_FRAME = "Stop hook blocked termination: " + NUDGE_TAG  # how Antigravity shows this hook's own nudge
+RELAYED_RE = re.compile(r"<SYSTEM_MESSAGE>\s*\[Message\] ")  # a subagent's report or a background task's result
 
 
 def out(obj):
@@ -163,7 +165,11 @@ def parse_current_turn(transcript_path, artifact_dir, cwd, workspaces):
             if not handed_back:
                 user_text.append(text)
         elif kind == "SYSTEM_MESSAGE":
-            if in_turn and NUDGE_TAG in str(s.get("content", "")):
+            # A relayed report that quotes the tag without the hook's own framing is not this hook speaking. Every
+            # other shape counts, so a change in the host's wording silences the hook rather than repeating a nudge;
+            # only a nudge relayed as `[Message]` and stripped of its framing could repeat (no real nudge has been).
+            text = str(s.get("content", ""))
+            if in_turn and NUDGE_TAG in text and (NUDGE_FRAME in text or not RELAYED_RE.search(text)):
                 already_nudged = True
         elif kind == "GENERIC":  # tool results follow their calls in order
             if pending and pending.pop(0) in ("run_command", LOOKUP_TOOL):
@@ -303,7 +309,7 @@ def evaluate(d):
     # 4. Major work is challenged once, whatever the checks above found: agents retract a wrong finding or
     # admit an unreported failure when asked, so ask. A written plan or report is major when it cites as
     # many files as a major change touches, marked `not verified` or not (a careful plan marks a lot).
-    if major or len(cited(turn["docs"], marked=True)) >= MAJOR_FILES:
+    if major:
         findings.append(
             "This was major work, so challenge it once before you finish and put the answers in your report: what "
             "existing behavior could each change, made or proposed, break; which findings did you not verify "
@@ -312,6 +318,22 @@ def evaluate(d):
             "change yourself, and did each fail on a known-bad output. Answer from the code and tool output, then "
             "correct or retract whatever does not hold; if a failing result stands in what you delivered, or an "
             "acceptance criterion is unmet or unverified, report `Incomplete`, not `Completed`."
+        )
+    elif len(cited(turn["docs"], marked=True)) >= MAJOR_FILES:
+        # A plan or report without a major change is asked what it rests on, and about other inputs only for fixes
+        # made or reported: in live plan-only turns that question drew "nothing implemented yet". Checks the agent
+        # wrote are asked about for findings as well, since a report often rests on the agent's own scripts.
+        findings.append(
+            "This was major work, so challenge it once before you finish and put the answers in your report: which "
+            "reading of the request and which assumptions does your plan or report rest on, and which did the user's "
+            "words or the code settle; what existing behavior could each change, made or proposed, break; which "
+            "findings did you not verify first-hand; which failing or unexplained results did your tools print, and "
+            "what was left unchecked; which checks did you write or change yourself, for a fix or for a finding, and "
+            "did each fail on a known-bad output; and, for fixes made or reported as done, which inputs was each "
+            "confirmed on besides the one it was tuned on. Write `Not applicable` where a question has nothing to "
+            "apply to, and keep `not verified` for what applies but was not checked. Answer from the code and tool "
+            "output, then correct or retract whatever does not hold; if a failing result stands in what you "
+            "delivered, or an acceptance criterion is unmet or unverified, report `Incomplete`, not `Completed`."
         )
 
     if not findings:

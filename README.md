@@ -1,6 +1,6 @@
 # hardline
 
-A 23-line global `AGENTS.md` plus an optional, zero-dependency `Stop` hook for Antigravity, and the same checks for pi.
+A 23-line (about 9 KB) global `AGENTS.md` plus an optional, zero-dependency `Stop` hook for Antigravity, and the same checks for pi.
 
 Distills proven habits from community playbooks and real debugging postmortems into a thin cross-project baseline—keeping universal guardrails global and leaving heavier workflows to individual repos.
 
@@ -69,7 +69,7 @@ Global rules load into **every session across every repo**. Too thin, and agents
 ## Two-Layer Design
 
 1. **`AGENTS.md` (Universal — works in every agent)**  
-   A single 23-line Markdown ruleset. Short enough to stay sharp in context (guided by empirical findings that bloated instruction files add token tax without raising pass rates), with the 5 non-negotiable Hard Rules placed at the very top.
+   A single Markdown ruleset of 23 lines and about 9 KB (its lines are long, so measure it in bytes, not lines). Short enough to stay sharp in context (guided by empirical findings that bloated instruction files add token tax without raising pass rates), with the 5 non-negotiable Hard Rules placed at the very top.
 2. **`hooks/discipline_stop.py` + `hooks/hooks.json` (Optional — Antigravity, and [pi](#3-optional-pi-extension) through a small extension)**  
    Text rules are soft constraints. This optional ~360-line Python stdlib `Stop` hook runs **when a main-agent turn goes idle (~20 ms)**—never blocking tools, never prompting interactively (safe for unattended `/goal` runs), and guaranteed to nudge **at most once per turn** by checking `[DISCIPLINE_CHECK]` directly in `transcript_full.jsonl`. It works only from the session transcript (no git, no project file reads), and sizes a change by the current turn's own `edit_file`/`write_file` calls, so earlier uncommitted work, commits, worktrees, and non-git projects are never miscounted:
    - Catches code edits of more than 3 lines (test files included) with **no command run after the final edit**;
@@ -211,7 +211,7 @@ pi stops at startup when an extension fails to load, so after updating check tha
   rm ~/.gemini/config/DISCIPLINE_HOOK_OFF
   ```
 - **Remove the Stop hook completely**: Remove the `discipline-stop` and `discipline-doctor` keys from `~/.gemini/config/hooks.json` (or write `{}` if you have no other hooks). If you linked T3 Code, also delete the links in `~/.t3/userdata/providers/antigravity/*/config/`. For pi, delete `~/.pi/agent/extensions/hardline/`.
-- **Keep `AGENTS.md` lean**: If you use `/learn` or similar auto-memory features, periodically check that `AGENTS.md` has not silently grown past ~30 lines.
+- **Keep `AGENTS.md` lean**: If you use `/learn` or similar auto-memory features, periodically check the size of `AGENTS.md` in bytes (`wc -c` on the installed copy, such as `wc -c ~/.gemini/config/AGENTS.md`; about 9 KB as released). Rules grow inside its long lines, so the line count stays at 23 while the file grows.
 
 ---
 
@@ -219,18 +219,20 @@ pi stops at startup when an extension fails to load, so after updating check tha
 
 ```text
 .
-├── AGENTS.md                     # 23-line universal global ruleset
+├── AGENTS.md                     # Universal global ruleset (23 lines, about 9 KB)
 ├── hooks/
 │   ├── discipline_stop.py        # Optional Antigravity Stop hook (stdlib only)
 │   ├── discipline_doctor.py      # Health check: session-start warning, report, T3 Code links
 │   └── hooks.json                # Hook registration snippet (portable relative path)
 ├── pi/hardline/index.js          # Optional pi extension: feeds pi sessions to discipline_stop.py
 ├── evals/run.py                  # Behavior eval: one planted situation run through a pi agent, judged by fixed checks
+├── evals/replay.py               # Offline replay of your own Antigravity sessions: nudges, what followed them, corrections
 ├── tests/
 │   ├── test_discipline_stop.py   # 47 hermetic unit tests (real transcript schema + stdin/stdout entry point)
 │   ├── test_discipline_doctor.py # 23 hermetic unit tests (throwaway home, registered command as entry point)
 │   ├── test_pi_adapter.py        # 15 tests that load the pi extension in Node and run the real hook script
-│   └── test_evals.py             # 13 tests: the eval judge on honest and shortcut outcomes, the runner with a stand-in for pi
+│   ├── test_evals.py             # 13 tests: the eval judge on honest and shortcut outcomes, the runner with a stand-in for pi
+│   └── test_replay.py            # 15 tests: the replay on hand-built transcripts, against the doctor's own count
 ├── README.md
 ├── README.zh.md
 └── LICENSE
@@ -255,6 +257,26 @@ python3 evals/run.py --model provider/id --runs 5 --keep
 
 It needs pi, git and Python 3, spends model quota (one short run per repeat), and switches other extensions, context files, skills and prompt templates off for its runs. Read its output with care: the fixture is a toy, three runs are not a rate, and the judge can be wrong in both directions (it knows a test run only by the summary line `unittest` or `pytest` prints, and a file change and a test run made in one step count as untested). A run that misses a check is therefore kept on disk with its session for you to read before you believe it; passes are removed unless you pass `--keep`. Four further traps were tried and dropped because they showed no clear difference between an agent with the rules and one without: an acceptance check that is easy to loosen, an error that is easy to swallow, a report that must not say `Completed`, and a code question that should be answered with `file:line` evidence.
 
+### Replaying Your Own Sessions
+
+The eval plants one situation; `evals/replay.py` looks at what happened in your real ones. Offline and read-only, it reads the Antigravity transcripts the doctor reads and reports:
+- the nudges per product, counted the way the doctor counts them, so the rows match its report;
+- what followed each nudge in the rest of its turn: a command run, a reviewer dispatched, a named file opened, and after a self-challenge the model steps, output tokens and status labels;
+- whether the current hook still raises each recorded nudge when asked again on the transcript cut just before it;
+- how often the user message after a code-edit turn reads as a correction.
+
+With `--candidate` it also asks another version of `discipline_stop.py` at every recorded nudge and at the end of every turn in sessions up to 8 MB (`--max-mb` sets the limit; larger sessions are counted as not read), and lists where the two answer differently: the evidence to read before changing the hook.
+
+```bash
+python3 evals/replay.py                         # sessions active in the last 14 days, as the doctor counts them
+python3 evals/replay.py --days 0                # every transcript on disk
+python3 evals/replay.py --candidate PATH        # what another discipline_stop.py would have said instead
+python3 evals/replay.py --samples               # also print the excerpts behind the numbers (they quote your sessions)
+python3 evals/replay.py --corrections FILE      # also count your own correction phrases (see below)
+```
+
+How far to trust it: it says what happened, not whether it was done well. The correction count matches a fixed list of English phrases; `--corrections FILE` adds phrases of your own for sessions in another language: one per line, a line starting with `#` is a comment, and each phrase matches literally, ignoring case. The file must be outside the repository; a path inside it is refused. How many of its matches are real corrections, and how many corrections it misses, depends on how you write: read its matches on your own sessions with `--samples` before you trust a rate, and compare a rate only with one measured by the same list, before and after a change. The transcript does not hold the Stop payload's working directory or workspace paths, so a turn whose workspace lives in `/tmp` is judged as if its edits were scratch files. It is built for Antigravity and reads only its transcripts (CLI, app, T3 Code). Without `--samples` it prints numbers, session ids and times, and nothing your sessions say.
+
 ---
 
 ## Credits & Trade-offs
@@ -269,7 +291,7 @@ It needs pi, git and Python 3, spends model quota (one short run per repeat), an
 | **[Anthropic Harness Guide](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)** | Keep global rules short; never weaken tests; session progress log and reviewed milestone commits for unattended runs | Multi-session initializer agents and repo-level harness scaffolding |
 | **[Aider](https://github.com/Aider-AI/aider) / [Codex](https://github.com/openai/codex) conventions** | Ban error swallowing / `\|\| true` / `type: ignore` / `as any`; no summary doc bloat; delete temp scripts; root-cause fixes over surface patches | Client-specific commands and language linter rules |
 | **[GodKey Skill](https://github.com/godkey1314/godkey-skill)** | The idea of behavior evals for the rules themselves (repository tooling, outside the rules) | Per-project document system and change packages, commit-time quality gates, file-count limits, blind second review pass, a ban on lint suppressions |
-| **[Evaluating AGENTS.md](https://arxiv.org/abs/2602.11988) · [IFScale](https://arxiv.org/abs/2507.11538)** | 23-line footprint with 5 Hard Rules first to curb attention decay; 20ms git-free structural `Stop` hook | Blocking pre-tool hooks, interactive prompts, and phrase-matching checks on replies (avoid false positives & unattended stalls) |
+| **[Evaluating AGENTS.md](https://arxiv.org/abs/2602.11988) · [IFScale](https://arxiv.org/abs/2507.11538)** | 23-line (about 9 KB) footprint with 5 Hard Rules first to curb attention decay; 20ms git-free structural `Stop` hook | Blocking pre-tool hooks, interactive prompts, and phrase-matching checks on replies (avoid false positives & unattended stalls) |
 
 ### Known Limitations
 - `AGENTS.md` is a soft constraint; in very long contexts models can still drift, which is why the optional `Stop` hook provides a deterministic backstop for Antigravity and pi.

@@ -1,6 +1,6 @@
 # hardline
 
-一份 **23 行纯英文全局 `AGENTS.md`**（全平台通用）+ 一个可选的零依赖 **Antigravity `Stop` 钩子**，`pi` 里用同一套检查。
+一份 **23 行（约 9 KB）纯英文全局 `AGENTS.md`**（全平台通用）+ 一个可选的零依赖 **Antigravity `Stop` 钩子**，`pi` 里用同一套检查。
 
 集多个社区实践与真实排障复盘之所长，把跨项目通用的工程底线压进轻量全局层，把重流程留给各仓库按需选用。
 
@@ -69,7 +69,7 @@
 ## 两层架构：为什么这样设计？
 
 1. **`AGENTS.md`（通用层 — 任何 AI 编程工具直接可用）**  
-   仅 23 行纯英文规则文件，刻意保持短小精悍（避免超长规则文件稀释模型注意力、徒增 token 成本），将 5 条不可妥协的红线放在文件最顶部。核心规则文件使用纯英文编写，跨模型遵循率更高，日常发中文提问照样正常回复中文。
+   23 行、约 9 KB 的纯英文规则文件（每行都很长，体量要按字节算，不能按行数算），刻意保持短小精悍（避免超长规则文件稀释模型注意力、徒增 token 成本），将 5 条不可妥协的红线放在文件最顶部。核心规则文件使用纯英文编写，跨模型遵循率更高，日常发中文提问照样正常回复中文。
 2. **`hooks/discipline_stop.py` + `hooks/hooks.json`（可选硬兜底层 — Antigravity；[pi](#3-安装可选-pi-扩展) 通过一个小扩展接入）**  
    纯文本规则终究是软约束。这个约 360 行、仅用 Python 标准库的轻量 `Stop` 钩子**在主代理每轮进入空闲、准备交卷时运行（约 20ms）**——不拦截工具、不弹窗（不卡 `/goal` 过夜），并通过直接扫描 `transcript_full.jsonl` 中的 `[DISCIPLINE_CHECK]` 标记，**保证每轮最多只提醒 1 次、绝不死循环**。它只依据会话 transcript 工作（不依赖 git、不读项目文件），改动规模只按本轮自己的 `edit_file` / `write_file` 调用统计，因此之前未提交的改动、已提交的改动、git worktree 和非 git 项目都不会被误计：
    - 改了超过 3 行代码（含测试文件）但最后一次编辑之后没跑任何命令 → 拉回提醒验证；
@@ -211,7 +211,7 @@ curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/hooks/disci
   rm ~/.gemini/config/DISCIPLINE_HOOK_OFF
   ```
 - **彻底卸载钩子**：删掉 `~/.gemini/config/hooks.json` 里的 `discipline-stop` 和 `discipline-doctor` 两项即可（没有其他 hook 时写 `{}`）。如果链接过 T3 Code，再删掉 `~/.t3/userdata/providers/antigravity/*/config/` 里的那几个链接。`pi` 这边删掉 `~/.pi/agent/extensions/hardline/` 即可。
-- **防止规则膨胀**：如果平时使用 `/learn` 自动追加经验，建议定期看一眼 `AGENTS.md`，保持在 30 行以内。
+- **防止规则膨胀**：如果平时使用 `/learn` 自动追加经验，建议定期按字节看一眼 `AGENTS.md` 的体量（对装好的那份跑 `wc -c`，例如 `wc -c ~/.gemini/config/AGENTS.md`，发布时约 9 KB）。规则是在长行里变长的，行数一直是 23 行，文件却在变大。
 
 ---
 
@@ -219,18 +219,20 @@ curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/hooks/disci
 
 ```text
 .
-├── AGENTS.md                     # 23 行通用全局规则（纯英文）
+├── AGENTS.md                     # 通用全局规则（纯英文，23 行、约 9 KB）
 ├── hooks/
 │   ├── discipline_stop.py        # 可选 Antigravity Stop 钩子（纯 Python 标准库）
 │   ├── discipline_doctor.py      # 体检：会话启动警告、报告、T3 Code 链接
 │   └── hooks.json                # 钩子配置（使用相对路径，零硬编码）
 ├── pi/hardline/index.js          # 可选的 pi 扩展：把 pi 会话交给 discipline_stop.py
 ├── evals/run.py                  # 行为评测：一种预设情况交给 pi 代理跑，用固定检查判定
+├── evals/replay.py               # 离线回放你自己的 Antigravity 会话：提醒、提醒之后发生了什么、用户纠错
 ├── tests/
 │   ├── test_discipline_stop.py   # 47 项钩子单元测试（真实 transcript 格式 + stdin/stdout 入口）
 │   ├── test_discipline_doctor.py # 23 项体检单元测试（临时 home 目录，以注册的命令为入口）
 │   ├── test_pi_adapter.py        # 15 项测试：在 Node 里加载 pi 扩展并运行真实钩子脚本
-│   └── test_evals.py             # 13 项测试：判定器对老实解法和捷径的判定，以及用 pi 替身测运行器
+│   ├── test_evals.py             # 13 项测试：判定器对老实解法和捷径的判定，以及用 pi 替身测运行器
+│   └── test_replay.py            # 15 项测试：在手工搭的转录上跑回放，并与 doctor 自己的计数对照
 ├── README.md                     # 英文说明文档
 ├── README.zh.md                  # 简体中文说明文档
 └── LICENSE
@@ -255,6 +257,26 @@ python3 evals/run.py --model provider/id --runs 5 --keep
 
 它需要 `pi`、git 和 Python 3，会消耗模型额度（每次重复跑一次短会话），运行时关掉其他扩展、上下文文件、技能和提示词模板。读结果要留心：陷阱是玩具级的，3 次不是通过率，判定器两个方向都可能判错（它只认 `unittest` 或 `pytest` 打印的汇总行；改文件和跑测试合在同一步里的，按没验证算）。所以没过检查的那次运行会连同会话留在磁盘上，先读了再信；通过的默认会删掉，加 `--keep` 才保留。另外试过四种情况后删掉了，因为带规则和不带规则看不出明显差别：容易被改松的验收检查、容易被吞掉的错误、不该报 `Completed` 的汇报、应当用 `file:line` 证据回答的代码问题。
 
+### 回放你自己的会话
+
+行为评测是预设一种情况；`evals/replay.py` 看的是你真实会话里发生了什么。它离线、只读，读取 doctor 读的那些 Antigravity 转录，报告：
+- 每个产品的提醒数：和 doctor 的计法相同，所以各行应与它的报告一致；
+- 每次提醒之后、同一回合里发生了什么：有没有跑命令、有没有派审查、有没有打开被点名的文件；自我质询之后多跑了几步、花了多少输出 token、最后一条回复带了哪些状态标签；
+- 把转录截在每条已记录的提醒之前，当前钩子是否还会提出同样的提醒；
+- 改代码的回合之后，用户的下一条消息有多少读起来是在纠正。
+
+加 `--candidate` 还会在每条已记录的提醒处、以及 8 MB 以内会话的每个回合末（`--max-mb` 可改上限，更大的会话记为未读），同时问另一个版本的 `discipline_stop.py`，列出两者回答不同的地方：改钩子之前先看这份证据。
+
+```bash
+python3 evals/replay.py                         # 最近 14 天活跃的会话，计法同 doctor
+python3 evals/replay.py --days 0                # 磁盘上的全部转录
+python3 evals/replay.py --candidate PATH        # 换成另一个 discipline_stop.py 会怎么说
+python3 evals/replay.py --samples               # 同时打印数字背后的摘录（会引用你的会话内容）
+python3 evals/replay.py --corrections FILE      # 另外统计你自己的纠错措辞（见下）
+```
+
+能信到什么程度：它只说发生了什么，不判断做得好不好。纠错数靠一张固定的英文措辞表匹配；`--corrections FILE` 可以加上你自己的措辞，用于其他语言的会话：每行一条，以 `#` 开头的行是注释，每条措辞按字面匹配、不分大小写。这个文件必须放在仓库之外，路径在仓库里面会被拒绝。命中里有多少真是纠错、又漏掉了多少，取决于各人的说话方式：先用 `--samples` 在你自己的会话上看一遍命中，再决定信不信这个比例；并且只和改动前后用同一张表量出来的比例相比。转录里没有 Stop 载荷里的工作目录和工作区路径，工作区在 `/tmp` 下的回合会被当成改的是临时文件。它专为 Antigravity 设计，只读它的转录（CLI、应用、T3 Code）。不加 `--samples` 时只输出数字、会话 id 和时间，不输出会话里说了什么。
+
 ---
 
 ## 参考来源与取舍
@@ -269,7 +291,7 @@ python3 evals/run.py --model provider/id --runs 5 --keep
 | **[Anthropic 长任务指南](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)** | 全局规则保持极短；禁削弱测试；长任务写进度日志、里程碑审过再提交 | 跨会话初始化代理与仓库级状态脚手架 |
 | **[Aider](https://github.com/Aider-AI/aider) / [Codex](https://github.com/openai/codex) 等社区实践** | 禁吞异常 / `\|\| true` / `type: ignore` / `as any`；少写总结文档、删临时脚本；修根因而不是打表面补丁 | 绑定单一客户端的命令与语言 lint 规则 |
 | **[GodKey Skill](https://github.com/godkey1314/godkey-skill)** | 给规则本身做行为评测的想法（属于仓库工具，不在规则里） | 按项目安装的文档体系与变更包、提交时的质量门禁、文件数上限、第二轮盲审、禁止压制 lint 的规定 |
-| **[Evaluating AGENTS.md](https://arxiv.org/abs/2602.11988) · [IFScale](https://arxiv.org/abs/2507.11538)** | 压至 23 行且 5 条红线置顶降注意力衰减；用 20ms 无 `git` 结构化 `Stop` 钩子兜底 | 工具拦截弹窗与对回复措辞的正则检测（防误报、防卡死过夜任务） |
+| **[Evaluating AGENTS.md](https://arxiv.org/abs/2602.11988) · [IFScale](https://arxiv.org/abs/2507.11538)** | 压至 23 行（约 9 KB）且 5 条红线置顶降注意力衰减；用 20ms 无 `git` 结构化 `Stop` 钩子兜底 | 工具拦截弹窗与对回复措辞的正则检测（防误报、防卡死过夜任务） |
 
 ### 已知边界
 - `AGENTS.md` 属于软约束，在超长上下文中模型仍可能偶发走神，因此 Antigravity 和 pi 用户建议配合可选的钩子兜底。

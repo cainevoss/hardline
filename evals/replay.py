@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Replay your own Antigravity transcripts offline: what the Stop hook said, what the agent did next, and how often
 you had to correct the agent. It only reads; nothing here is loaded by the rules, the hook, the extension or the doctor.
+(A candidate decides for itself what it does: evals/judge.py sends turns to a model API once real calls are allowed.)
 
   python3 evals/replay.py                   sessions active in the doctor's window (14 days)
   python3 evals/replay.py --days 0          every transcript on disk
-  python3 evals/replay.py --candidate PATH  also ask another discipline_stop.py, to see what a change would alter
+  python3 evals/replay.py --candidate PATH  also ask another Stop hook (a changed discipline_stop.py, or evals/judge.py)
   python3 evals/replay.py --samples         also print the excerpts behind the numbers (they quote your sessions)
   python3 evals/replay.py --corrections FILE  also count your own correction phrases, one per line (a local file)
 
@@ -19,7 +20,9 @@ What each number is, and how far to trust it:
 - Corrections: the user message that follows a code-edit turn is matched against a fixed list of English phrases, plus
   the phrases of a local --corrections file (for sessions in another language; keep that file out of the repository).
   The list is crude, so a rate is only comparable with a rate measured by the same list, before and after a change.
-- --candidate asks both hooks at every recorded nudge and at the end of every turn of sessions up to --max-mb.
+- --candidate asks both hooks at every recorded nudge and at the end of every turn of sessions up to --max-mb. At the end
+  of each turn a user message answers, it sets the candidate's answer, and the nudges recorded in that turn, against
+  whether that message corrects; and it prints the candidate's own summary() when the candidate has one.
 It is built for Antigravity and reads only its transcripts. Blind spot: the Stop payload's cwd and workspace paths are
 not in the transcript, so a turn whose workspace lives in /tmp is judged as if its edits were scratch files.
 """
@@ -206,21 +209,10 @@ def replay_session(report, asker, label, path, lines, max_mb, correcting=CORRECT
             if answers[0] != answers[1]:
                 cand["differences"].append((ts, label, sid, describe(*answers), "at the nudge of"))
 
-    if cand is not None:
-        if os.path.getsize(path) > max_mb * 1_000_000:
-            cand["sessions_over_limit"] += 1
-        else:
-            for u, end in bounds:
-                answers = asker.ask(lines, end, brain)
-                cand["turn_ends"] += 1
-                cand["turn_ends_same"] += answers[0] == answers[1]
-                if answers[0] != answers[1]:
-                    cand["differences"].append((str(steps[u].get("created_at", "")), label, sid, describe(*answers),
-                                                "at the end of the turn begun"))
-
     # Corrections: a turn runs from one user message to the next; a T3 Code delegate's report in between belongs to it.
     real = [u for u in users if not hook.HANDBACK_RE.match(str(steps[u].get("content", "")))]
     corrections = report["corrections"]
+    answered = {}  # a user message that ends a turn -> (where that turn began, whether it edited code, whether it corrects)
     for k, u in enumerate(real[:-1]):
         nxt = real[k + 1]
         edited = code_lines([c for s in steps[u + 1:nxt] if s.get("type") == "PLANNER_RESPONSE" for c in calls(s)], brain) > hook.TRIVIAL_LINES
@@ -234,6 +226,43 @@ def replay_session(report, asker, label, path, lines, max_mb, correcting=CORRECT
         if match and len(corrections["samples"]) < SAMPLES:
             corrections["samples"].append((str(steps[nxt].get("created_at", "")), label, sid,
                                            one_line(text[max(0, match.start() - 40):match.end() + 40])))
+        answered[nxt] = (u, edited, bool(match))
+
+    if cand is not None:
+        if os.path.getsize(path) > max_mb * 1_000_000:
+            cand["sessions_over_limit"] += 1
+        else:
+            for u, end in bounds:
+                answers = asker.ask(lines, end, brain)
+                cand["turn_ends"] += 1
+                cand["turn_ends_same"] += answers[0] == answers[1]
+                if answers[0] != answers[1]:
+                    cand["differences"].append((str(steps[u].get("created_at", "")), label, sid, describe(*answers),
+                                                "at the end of the turn begun"))
+                if end in answered:
+                    begun, edited, corrects = answered[end]
+                    score(cand["scored"], edited, corrects, any(begun < i < end for i in nudges), answers[1])
+
+
+SCORE_ROW = ("turns", "corrected", "recorded", "recorded_corrected", "answered", "answered_corrected", "nudged",
+             "nudged_corrected")
+
+
+def score(scored, edited, corrects, recorded, answer):
+    """Count one turn a user message answers: whether that message corrects, whether a nudge of the hook is recorded in
+    the turn, and whether the candidate, asked at the turn's end, nudges (a candidate's error is no answer)."""
+    for row in [scored["all"]] + ([scored["code-edit"]] if edited else []):
+        row["turns"] += 1
+        row["corrected"] += corrects
+        row["recorded"] += recorded
+        row["recorded_corrected"] += recorded and corrects
+        if "error" in answer:
+            continue
+        nudged = answer.get("decision") == "continue"
+        row["answered"] += 1
+        row["answered_corrected"] += corrects
+        row["nudged"] += nudged
+        row["nudged_corrected"] += nudged and corrects
 
 
 def collect(transcripts=None, days=None, candidate=None, max_mb=8, corrections=None):
@@ -249,7 +278,9 @@ def collect(transcripts=None, days=None, candidate=None, max_mb=8, corrections=N
               "corrections": {"code_edit_turns": 0, "followed_by_correction": 0, "messages": 0, "correcting": 0, "samples": [],
                               "added_phrases": added},
               "candidate": None if not candidate else {"path": candidate, "nudge_points": 0, "nudge_same": 0, "turn_ends": 0,
-                                                       "turn_ends_same": 0, "sessions_over_limit": 0, "differences": []}}
+                                                       "turn_ends_same": 0, "sessions_over_limit": 0, "differences": [],
+                                                       "scored": {name: dict.fromkeys(SCORE_ROW, 0) for name in ("all", "code-edit")},
+                                                       "summary": []}}
     with tempfile.TemporaryDirectory() as scratch:
         asker = Asker([hook] + ([load("hardline_replay_candidate", candidate)] if candidate else []), scratch)
         for label, root in transcripts.items():
@@ -263,6 +294,9 @@ def collect(transcripts=None, days=None, candidate=None, max_mb=8, corrections=N
                 except OSError:
                     continue
                 replay_session(report, asker, label, path, lines, max_mb, correcting)
+        if candidate:  # a candidate may say what it did itself (evals/judge.py: prompts built, calls made, cost)
+            own = getattr(asker.modules[-1], "summary", None)
+            report["candidate"]["summary"] = [str(line) for line in own()] if callable(own) else []
     return report
 
 
@@ -299,9 +333,20 @@ def render(report, samples=False):
     cand = report["candidate"]
     if cand:
         out.append(f"Candidate {cand['path']} against the current hook:")
+        out.extend(f"  {line}" for line in cand["summary"])
         out.append(f"  at {cand['nudge_points']} recorded nudges: same {cand['nudge_same']}, different {cand['nudge_points'] - cand['nudge_same']}")
         out.append(f"  at the ends of {cand['turn_ends']} turns in sessions up to {report['max_mb']:g} MB: same {cand['turn_ends_same']}, "
                    f"different {cand['turn_ends'] - cand['turn_ends_same']}; sessions over the limit, not read: {cand['sessions_over_limit']}")
+        out.append("  turns a user message answers, in those sessions, and whether that message corrects (the phrase list above):")
+        for name, row in cand["scored"].items():
+            out.append(f"    {name + ':':10s} turns {row['turns']}, corrected {row['corrected']}; a nudge recorded in "
+                       f"{row['recorded']}, {row['recorded_corrected']} of them corrected")
+            out.append(f"    {'':10s} the candidate answered {row['answered']} (letting the agent stop counts, judged or not) "
+                       f"and nudged at {row['nudged']}, {row['nudged_corrected']} of them corrected: it caught "
+                       f"{row['nudged_corrected']} of the {row['answered_corrected']} corrected turns it answered")
+        if not cand["scored"]["all"]["corrected"]:
+            out.append("    no turn here is followed by a correction the phrase list knows, so these rows cannot score the "
+                       "candidate (sessions in another language need --corrections FILE)")
         for ts, label, sid, what, where in cand["differences"]:
             out.append(f"  different {where} {ts}: {label} {sid[:8]}: {what}")
     if samples:
@@ -318,7 +363,8 @@ def render(report, samples=False):
 def main(argv):
     parser = argparse.ArgumentParser(description="Replay your own Antigravity transcripts offline (read only).")
     parser.add_argument("--days", type=int, default=doctor.REPORT_DAYS, help="sessions active in the last N days; 0 reads all")
-    parser.add_argument("--candidate", help="another discipline_stop.py to ask beside the current one")
+    parser.add_argument("--candidate", help="another Stop hook to ask beside the current one (a changed discipline_stop.py, "
+                                            "or evals/judge.py)")
     parser.add_argument("--max-mb", type=float, default=8, help="with --candidate: ask at turn ends only in sessions up to this size")
     parser.add_argument("--samples", action="store_true", help="also print the excerpts behind the numbers (they quote your sessions)")
     parser.add_argument("--corrections", help="a local file of your own correction phrases, one per line, counted with the "

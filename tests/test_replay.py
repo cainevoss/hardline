@@ -319,6 +319,55 @@ class ReplayTest(unittest.TestCase):
         skipped = self.collect(days=14, candidate=self.candidate("No verification command", "Nothing was run"), max_mb=0)["candidate"]
         self.assertEqual((skipped["turn_ends"], skipped["sessions_over_limit"]), (0, 1))
 
+    def write_candidate(self, name, source):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(source)
+        return path
+
+    def test_a_candidate_is_scored_against_the_message_that_answers_each_turn(self):
+        # a candidate that nudges where the transcript it is given ends with a step that says "Incomplete"
+        incomplete = self.write_candidate("incomplete_candidate.py", (
+            "import json\n\n\ndef evaluate(d):\n    with open(d['transcriptPath'], encoding='utf-8') as f:\n"
+            "        last = [json.loads(line) for line in f][-1]\n"
+            "    return {'decision': 'continue', 'reason': 'x'} if 'Incomplete' in str(last.get('content', '')) else {}\n"))
+        # a turn split by a delegate's report is one turn: its nudge before the report counts, and it is scored once
+        self.session("cli", "hb", [user("fix k.py"), agent(calls=[edit(self.p("k.py"))]), result(), agent("Delegating."),
+                                   nudge(UNVERIFIED), handback("review finished"), agent("Applied. Incomplete: not run."),
+                                   user("I said not to touch k.py"), agent("Reverted.")])
+        scored = self.collect(days=14, candidate=incomplete)["candidate"]["scored"]
+        # s1: turns 1 to 3 are answered by a user message, turn 2 by a correction; nudges are recorded in turns 1 and 2;
+        # turns 1 and 2 edited code; the candidate nudges at the end of turn 2. hb: one edited turn, nudged, corrected.
+        self.assertEqual(scored["all"], dict(turns=4, corrected=2, recorded=3, recorded_corrected=2, answered=4,
+                                             answered_corrected=2, nudged=2, nudged_corrected=2))
+        self.assertEqual(scored["code-edit"], dict(turns=3, corrected=2, recorded=3, recorded_corrected=2, answered=3,
+                                                   answered_corrected=2, nudged=2, nudged_corrected=2))
+        # a candidate's error is no answer; a session over the size limit is not scored
+        broken = self.candidate("def evaluate(d):\n", "def evaluate(d):\n    raise ValueError('x')\n")
+        row = self.collect(days=14, candidate=broken)["candidate"]["scored"]["all"]
+        self.assertEqual((row["turns"], row["corrected"], row["answered"], row["nudged"]), (4, 2, 0, 0))
+        none_read = self.collect(days=14, candidate=incomplete, max_mb=0)
+        self.assertEqual(none_read["candidate"]["scored"]["all"]["turns"], 0)
+        # with no corrected turn to score against, the table says so instead of reading as a perfect or a useless judge
+        self.assertIn("so these rows cannot score the candidate (sessions in another language need --corrections FILE)",
+                      rp.render(none_read))
+
+    def test_a_candidates_own_summary_is_printed_first(self):
+        summarizing = self.write_candidate("summarizing_candidate.py", (
+            "def evaluate(d):\n    return {}\n\n\ndef summary():\n    return ['SUMMARY-LINE 1', 'SUMMARY-LINE 2']\n"))
+        report = self.collect(days=14, candidate=summarizing)
+        self.assertEqual(report["candidate"]["summary"], ["SUMMARY-LINE 1", "SUMMARY-LINE 2"])
+        text = rp.render(report)
+        self.assertIn(f"Candidate {summarizing} against the current hook:\n  SUMMARY-LINE 1\n  SUMMARY-LINE 2\n  at 3 recorded "
+                      "nudges", text)
+        self.assertIn("all:       turns 3, corrected 1; a nudge recorded in 2, 1 of them corrected\n", text)
+        self.assertIn("the candidate answered 3 (letting the agent stop counts, judged or not) and nudged at 0, 0 of them "
+                      "corrected: it caught 0 of the 1 corrected turns it answered", text)
+        self.assertNotIn("cannot score the candidate", text)
+        # a candidate without one prints nothing of its own
+        plain = self.collect(days=14, candidate=self.candidate("No verification command", "No verification command"))
+        self.assertEqual(plain["candidate"]["summary"], [])
+
     def test_what_is_printed_from_the_sessions_themselves_needs_samples(self):
         report = self.collect(days=14)
         plain, detailed = rp.render(report), rp.render(report, samples=True)

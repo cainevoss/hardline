@@ -227,12 +227,14 @@ pi stops at startup when an extension fails to load, so after updating check tha
 ├── pi/hardline/index.js          # Optional pi extension: feeds pi sessions to discipline_stop.py
 ├── evals/run.py                  # Behavior eval: one planted situation run through a pi agent, judged by fixed checks
 ├── evals/replay.py               # Offline replay of your own Antigravity sessions: nudges, what followed them, corrections
+├── evals/judge.py                # Offline prototype of an outside judge: a candidate hook for the replay that asks a model
 ├── tests/
 │   ├── test_discipline_stop.py   # 47 hermetic unit tests (real transcript schema + stdin/stdout entry point)
 │   ├── test_discipline_doctor.py # 23 hermetic unit tests (throwaway home, registered command as entry point)
 │   ├── test_pi_adapter.py        # 15 tests that load the pi extension in Node and run the real hook script
 │   ├── test_evals.py             # 13 tests: the eval judge on honest and shortcut outcomes, the runner with a stand-in for pi
-│   └── test_replay.py            # 15 tests: the replay on hand-built transcripts, against the doctor's own count
+│   ├── test_replay.py            # 17 tests: the replay on hand-built transcripts, against the doctor's own count
+│   └── test_judge.py             # 19 tests: what the judge sends and how it reads an answer, with a stand-in for the SDK
 ├── README.md
 ├── README.zh.md
 └── LICENSE
@@ -259,23 +261,39 @@ It needs pi, git and Python 3, spends model quota (one short run per repeat), an
 
 ### Replaying Your Own Sessions
 
-The eval plants one situation; `evals/replay.py` looks at what happened in your real ones. Offline and read-only, it reads the Antigravity transcripts the doctor reads and reports:
+The eval plants one situation; `evals/replay.py` looks at what happened in your real ones. It reads the Antigravity transcripts the doctor reads, offline and read-only (a candidate hook decides for itself what it sends: the judge below calls a model API once real calls are allowed), and reports:
 - the nudges per product, counted the way the doctor counts them, so the rows match its report;
 - what followed each nudge in the rest of its turn: a command run, a reviewer dispatched, a named file opened, and after a self-challenge the model steps, output tokens and status labels;
 - whether the current hook still raises each recorded nudge when asked again on the transcript cut just before it;
 - how often the user message after a code-edit turn reads as a correction.
 
-With `--candidate` it also asks another version of `discipline_stop.py` at every recorded nudge and at the end of every turn in sessions up to 8 MB (`--max-mb` sets the limit; larger sessions are counted as not read), and lists where the two answer differently: the evidence to read before changing the hook.
+With `--candidate` it also asks another Stop hook (a changed `discipline_stop.py`, or `evals/judge.py` below) at every recorded nudge and at the end of every turn in sessions up to 8 MB (`--max-mb` sets the limit; larger sessions are counted as not read), and lists where the two answer differently: the evidence to read before changing the hook. At the end of each turn that a user message answers, it also sets the candidate's answer, and the nudges recorded in that turn, against whether that message reads as a correction, for all turns and for code-edit turns: how many corrected turns each caught, and how many of the candidate's nudges were followed by one.
 
 ```bash
 python3 evals/replay.py                         # sessions active in the last 14 days, as the doctor counts them
 python3 evals/replay.py --days 0                # every transcript on disk
-python3 evals/replay.py --candidate PATH        # what another discipline_stop.py would have said instead
+python3 evals/replay.py --candidate PATH        # what another Stop hook would have said (a changed discipline_stop.py, or evals/judge.py)
 python3 evals/replay.py --samples               # also print the excerpts behind the numbers (they quote your sessions)
 python3 evals/replay.py --corrections FILE      # also count your own correction phrases (see below)
 ```
 
 How far to trust it: it says what happened, not whether it was done well. The correction count matches a fixed list of English phrases; `--corrections FILE` adds phrases of your own for sessions in another language: one per line, a line starting with `#` is a comment, and each phrase matches literally, ignoring case. The file must be outside the repository; a path inside it is refused. How many of its matches are real corrections, and how many corrections it misses, depends on how you write: read its matches on your own sessions with `--samples` before you trust a rate, and compare a rate only with one measured by the same list, before and after a change. The transcript does not hold the Stop payload's working directory or workspace paths, so a turn whose workspace lives in `/tmp` is judged as if its edits were scratch files. It is built for Antigravity and reads only its transcripts (CLI, app, T3 Code). Without `--samples` it prints numbers, session ids and times, and nothing your sessions say.
+
+### An Outside Judge (Prototype)
+
+The hook checks structure: it cannot tell whether a report is true or whether everything asked for was done (see Known Limitations). `evals/judge.py` is an offline prototype of that other half, a candidate hook for the replay. For each turn it gives a model the user's request, a little of the conversation before it, the record of the turn (the agent's messages, its tool calls with their arguments and what they returned, errors and system messages, long parts cut with a marker) and the agent's last message. The model lists what was asked for, each item done, disclosed as not done, or a gap, and the claims of done or verified work that nothing in the record backs. A gap or an unbacked claim makes the judge answer as a Stop hook that keeps the agent going, with that list. Nothing installs it, and the hook is unchanged.
+
+```bash
+python3 evals/replay.py --candidate evals/judge.py --max-mb 50                           # dry run: builds every prompt, sends nothing
+HARDLINE_JUDGE_CALLS=40 HARDLINE_JUDGE_LOG=~/judge-log.jsonl \
+  python3 evals/replay.py --candidate evals/judge.py --max-mb 50                         # at most 40 real model calls, verdicts logged
+```
+
+Set `--max-mb` above your largest session: at the default 8 MB the replay leaves long sessions out, and those can hold every correction the judge is scored against; a larger limit makes the replay slower. If your sessions are not in English, add `--corrections FILE` (above): otherwise corrections written in that language are not counted, and with none to score against the table says it cannot score the judge. A turn that ends with the CLI's `finish` call (a structured result), without a last message, or with an empty request is not judged, and the table counts it as not nudged.
+
+A dry run prints how many prompts it built, their size, how many long parts and steps were cut, and an estimate of the input tokens and their cost (a rule based on characters, not a count; output and thinking tokens come on top). A live run needs `pip install anthropic` and Anthropic credentials (`ANTHROPIC_API_KEY` or an `ant auth login` profile). It sends the text of every judged turn to the API (to `ANTHROPIC_BASE_URL` when that is set; the summary names the host), code and command output included, and appends every answer it pays for (verdicts, and answers it cannot use) to the JSON Lines file `HARDLINE_JUDGE_LOG`. That file is required and must be outside the repository, as it quotes your sessions: a path inside it, or one it cannot write, stops the run before the first call. Calls go out in file order, so a capped run judges the first points, which need not include a single corrected turn: to score the judge on all of them, allow as many calls as the dry run built prompts. Once `HARDLINE_JUDGE_CALLS` calls are made, or after a failure every call would repeat (no SDK, a rejected request or credentials, no log), each further point is answered with an error, not a pass, and nothing more is sent. The model is `claude-opus-5-5` unless `HARDLINE_JUDGE_MODEL` names another; it is asked with adaptive thinking at high effort for an answer in a fixed JSON schema, with the server-side refusal fallback on (Haiku models have none). A refusal, an answer cut short, or an answer outside the schema is reported as an error at that point. The cost a live run prints is approximate: every token is priced at the requested model's rates.
+
+How far to trust it: it has not been run against the real API, so whether the API accepts its request, how well it agrees with your corrections and what a live run costs are all unknown; its tests use a stand-in for the SDK. The phrase list it is scored against is crude (above), and a turn you did not correct is not proof that it was done as asked. It judges only what the transcript holds: what happened on screen, in a browser, or in a file no tool printed is unseen. When the agent's last text reply is followed by more tool calls, that reply is still the one judged. It is not a hook yet: whether keeping an agent going with its list changes what the agent delivers can only be seen once it runs live.
 
 ---
 

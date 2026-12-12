@@ -227,12 +227,14 @@ curl -fsSL https://raw.githubusercontent.com/cainevoss/hardline/main/hooks/disci
 ├── pi/hardline/index.js          # 可选的 pi 扩展：把 pi 会话交给 discipline_stop.py
 ├── evals/run.py                  # 行为评测：一种预设情况交给 pi 代理跑，用固定检查判定
 ├── evals/replay.py               # 离线回放你自己的 Antigravity 会话：提醒、提醒之后发生了什么、用户纠错
+├── evals/judge.py                # 外部裁判的离线原型：给回放用的候选钩子，由模型来判
 ├── tests/
 │   ├── test_discipline_stop.py   # 47 项钩子单元测试（真实 transcript 格式 + stdin/stdout 入口）
 │   ├── test_discipline_doctor.py # 23 项体检单元测试（临时 home 目录，以注册的命令为入口）
 │   ├── test_pi_adapter.py        # 15 项测试：在 Node 里加载 pi 扩展并运行真实钩子脚本
 │   ├── test_evals.py             # 13 项测试：判定器对老实解法和捷径的判定，以及用 pi 替身测运行器
-│   └── test_replay.py            # 15 项测试：在手工搭的转录上跑回放，并与 doctor 自己的计数对照
+│   ├── test_replay.py            # 17 项测试：在手工搭的转录上跑回放，并与 doctor 自己的计数对照
+│   └── test_judge.py             # 19 项测试：裁判发出什么、怎么读回答，用 SDK 替身
 ├── README.md                     # 英文说明文档
 ├── README.zh.md                  # 简体中文说明文档
 └── LICENSE
@@ -259,23 +261,39 @@ python3 evals/run.py --model provider/id --runs 5 --keep
 
 ### 回放你自己的会话
 
-行为评测是预设一种情况；`evals/replay.py` 看的是你真实会话里发生了什么。它离线、只读，读取 doctor 读的那些 Antigravity 转录，报告：
+行为评测是预设一种情况；`evals/replay.py` 看的是你真实会话里发生了什么。它离线、只读地读取 doctor 读的那些 Antigravity 转录（候选钩子自己决定发什么：下面的裁判在允许真调之后会调用模型 API），报告：
 - 每个产品的提醒数：和 doctor 的计法相同，所以各行应与它的报告一致；
 - 每次提醒之后、同一回合里发生了什么：有没有跑命令、有没有派审查、有没有打开被点名的文件；自我质询之后多跑了几步、花了多少输出 token、最后一条回复带了哪些状态标签；
 - 把转录截在每条已记录的提醒之前，当前钩子是否还会提出同样的提醒；
 - 改代码的回合之后，用户的下一条消息有多少读起来是在纠正。
 
-加 `--candidate` 还会在每条已记录的提醒处、以及 8 MB 以内会话的每个回合末（`--max-mb` 可改上限，更大的会话记为未读），同时问另一个版本的 `discipline_stop.py`，列出两者回答不同的地方：改钩子之前先看这份证据。
+加 `--candidate` 还会在每条已记录的提醒处、以及 8 MB 以内会话的每个回合末（`--max-mb` 可改上限，更大的会话记为未读），同时问另一个 Stop 钩子（改过的 `discipline_stop.py`，或下面的 `evals/judge.py`），列出两者回答不同的地方：改钩子之前先看这份证据。在每个由用户下一条消息结束的回合末，它还把候选的回答、以及该回合里已记录的提醒，和这条消息读起来是不是纠正对照起来，分全部回合和改代码回合两组：各自抓到了几个被纠正的回合，候选提醒之后又有几次真的被纠正。
 
 ```bash
 python3 evals/replay.py                         # 最近 14 天活跃的会话，计法同 doctor
 python3 evals/replay.py --days 0                # 磁盘上的全部转录
-python3 evals/replay.py --candidate PATH        # 换成另一个 discipline_stop.py 会怎么说
+python3 evals/replay.py --candidate PATH        # 换成另一个 Stop 钩子会怎么说（改过的 discipline_stop.py，或 evals/judge.py）
 python3 evals/replay.py --samples               # 同时打印数字背后的摘录（会引用你的会话内容）
 python3 evals/replay.py --corrections FILE      # 另外统计你自己的纠错措辞（见下）
 ```
 
 能信到什么程度：它只说发生了什么，不判断做得好不好。纠错数靠一张固定的英文措辞表匹配；`--corrections FILE` 可以加上你自己的措辞，用于其他语言的会话：每行一条，以 `#` 开头的行是注释，每条措辞按字面匹配、不分大小写。这个文件必须放在仓库之外，路径在仓库里面会被拒绝。命中里有多少真是纠错、又漏掉了多少，取决于各人的说话方式：先用 `--samples` 在你自己的会话上看一遍命中，再决定信不信这个比例；并且只和改动前后用同一张表量出来的比例相比。转录里没有 Stop 载荷里的工作目录和工作区路径，工作区在 `/tmp` 下的回合会被当成改的是临时文件。它专为 Antigravity 设计，只读它的转录（CLI、应用、T3 Code）。不加 `--samples` 时只输出数字、会话 id 和时间，不输出会话里说了什么。
+
+### 外部裁判（原型）
+
+钩子只查结构：报告是否属实、要求的事是否都做了，它判断不了（见「已知边界」）。`evals/judge.py` 是补另一半的离线原型，一个给回放用的候选钩子。每个回合，它把这些交给一个模型：用户这一轮的原话、之前的一小段对话、本回合的记录（智能体的文字、工具调用及参数、工具返回的内容、错误和系统消息，长段截断并标注）和智能体的最后一条消息。模型列出用户要了什么，逐项标为已完成、已说明未完成、或缺口（既没做也没交代），再列出记录里找不到依据的「已完成」「已验证」类声明。只要有缺口或无依据的声明，裁判就像 Stop 钩子一样让智能体继续，并附上这份清单。它不会被安装，钩子本身也没改。
+
+```bash
+python3 evals/replay.py --candidate evals/judge.py --max-mb 50                           # 干跑：组好每个 prompt，什么都不发
+HARDLINE_JUDGE_CALLS=40 HARDLINE_JUDGE_LOG=~/judge-log.jsonl \
+  python3 evals/replay.py --candidate evals/judge.py --max-mb 50                         # 最多真调 40 次模型，判决写入日志
+```
+
+`--max-mb` 要设得比你最大的会话还大：默认的 8 MB 会把长会话排除在外，而裁判拿来对照的纠正可能全都在长会话里；上限调大，回放会变慢。如果你的会话不是英文，还要加上 `--corrections FILE`（见上），否则用那种语言写的纠正都不会被计入；一个可对照的纠正都没有时，表里会注明无法给裁判打分。以 CLI 的 `finish` 调用结束的回合（结构化结果）、没有最后一条消息的回合、请求为空的回合，都不做判断，表里按"没有提醒"计。
+
+干跑会打印：组了多少个 prompt、多大、截断了多少长段和多少步，以及输入 token 和费用的估算（按字符数的粗略规则，不是实际计数；输出和思考的 token 另算）。真调要先 `pip install anthropic`，并配好 Anthropic 凭据（`ANTHROPIC_API_KEY` 或 `ant auth login`）。它会把每个被判回合的全文发给 API（设置了 `ANTHROPIC_BASE_URL` 时发往那里，汇总会写出主机名），代码和命令输出都在内；每个付了费的回答（判决，以及用不了的回答）都追加写入 JSON Lines 文件 `HARDLINE_JUDGE_LOG`。真调必须设置它，而且必须放在仓库之外，因为里面会引用你的会话：路径在仓库里面，或者写不进去，都会在第一次调用之前就停下。调用按文件顺序进行，所以设了上限的运行只判最前面那些点，其中可能一个被纠正的回合都没有；要让裁判在全部回合上打分，允许的调用数要不少于干跑组出的 prompt 数。调满 `HARDLINE_JUDGE_CALLS` 次之后，或者遇到每次调用都会重复的失败（没装 SDK、请求或凭据被拒、没设日志），后面每一处都记为错误，而不是当作通过，也不再发出任何调用。模型默认 `claude-opus-5-5`，可用 `HARDLINE_JUDGE_MODEL` 改；请求用 adaptive thinking、effort high、固定的 JSON schema 回答，并开启服务端拒答回退（Haiku 系列没有回退）。拒答、回答被截断、回答不符合 schema，都在那一处记为错误。真调打印的费用是近似值：所有 token 都按所请求模型的价格计算。
+
+能信到什么程度：它还没对真实 API 跑过，所以 API 是否接受这个请求、它和你的纠正吻合到什么程度、真跑一次要花多少钱，都还不知道；它的测试用的是 SDK 替身。用来对照的纠错措辞表很粗（见上），你没纠正的回合也不能证明那一轮照你说的做了。它只看得到转录里的东西：屏幕上、浏览器里、或没被任何工具打印出来的文件内容，它都看不到。智能体最后一条文字回复之后如果还有工具调用，判的仍是那条回复。它还不是钩子：用这份清单让智能体继续下去，能不能改变最终交付，只有真的接进会话跑起来才看得出来。
 
 ---
 

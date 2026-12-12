@@ -167,7 +167,7 @@ def parse_current_turn(transcript_path, artifact_dir, cwd, workspaces):
         elif kind == "SYSTEM_MESSAGE":
             # A relayed report that quotes the tag without the hook's own framing is not this hook speaking. Every
             # other shape counts, so a change in the host's wording silences the hook rather than repeating a nudge;
-            # only a nudge relayed as `[Message]` and stripped of its framing could repeat (no real nudge has been).
+            # only a nudge relayed as `[Message]` and stripped of its framing could repeat.
             text = str(s.get("content", ""))
             if in_turn and NUDGE_TAG in text and (NUDGE_FRAME in text or not RELAYED_RE.search(text)):
                 already_nudged = True
@@ -321,7 +321,7 @@ def evaluate(d):
         )
     elif len(cited(turn["docs"], marked=True)) >= MAJOR_FILES:
         # A plan or report without a major change is asked what it rests on, and about other inputs only for fixes
-        # made or reported: in live plan-only turns that question drew "nothing implemented yet". Checks the agent
+        # made or reported: a plan alone has no fix to confirm on other inputs. Checks the agent
         # wrote are asked about for findings as well, since a report often rests on the agent's own scripts.
         findings.append(
             "This was major work, so challenge it once before you finish and put the answers in your report: which "

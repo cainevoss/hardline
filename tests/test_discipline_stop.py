@@ -435,7 +435,7 @@ class DisciplineStopTest(unittest.TestCase):
         self.assertOnlyChallenged(self.run_hook(self.plan_turn(plan)))
         # a report written into the repository or elsewhere is a written plan just the same
         self.assertOnlyChallenged(self.run_hook(self.plan_turn(plan, where=self.p("docs/audit.md"))))
-        # a careful plan that marks what it did not check is still a plan (seen in a live session)
+        # a careful plan that marks what it did not check is still a plan
         marked = "\n".join(line + " (external callers not verified)" for line in plan.splitlines())
         self.assertOnlyChallenged(self.run_hook(self.plan_turn(marked)))
         # one file fewer, the same file cited four times, or no line numbers: not major
@@ -494,7 +494,7 @@ class DisciplineStopTest(unittest.TestCase):
         steps = [user("update the hook"), agent(calls=[edit(self.p("a.py"))]),
                  dict(tool_result(), content=quoted), agent(quoted)]
         self.assertNudged(self.run_hook(steps), "No verification command")
-        # nor is a subagent's report or a background task's result that quotes the tag (seen in a live session)
+        # nor is a subagent's report or a background task's result that quotes the tag
         relayed = steps[:2] + [report("Around `[DISCIPLINE_CHECK]` Stop nudges the cache-read share held."), agent("Updated.")]
         self.assertNudged(self.run_hook(relayed), "No verification command")
         # a relayed message carrying the hook's own words still counts, so a nudge is never repeated
@@ -566,7 +566,7 @@ class DisciplineStopTest(unittest.TestCase):
         self.assertNudged(self.run_hook([user("update"), step, agent("Updated.")]), "No verification command")
 
     def test_older_edit_tool_family_is_measured_too(self):
-        # Never seen in CLI/app transcripts; kept as a best-effort fallback for the older tool names.
+        # The older tool names, measured as a best-effort fallback.
         calls = [
             ("write_to_file", {"TargetFile": self.p("a.py"), "CodeContent": body(40)}),
             ("replace_file_content", {"TargetFile": self.p("a.py"), "TargetContent": body(40, "old"), "ReplacementContent": body(40, "new")}),
